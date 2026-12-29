@@ -33,6 +33,9 @@ static volatile float dhtT = 0, dhtH = 0;     // DHT22: °C, %
 static volatile bool dhtOk = false;
 static volatile uint32_t dhtErr = 0;          // số lần đọc lỗi liên tiếp
 static volatile bool inaOk = false;
+static uint8_t inaNew[INA_MAX];               // cách gán INA mới do web gửi (inaNew[kênh] = con INA), inaTask nhận khi inaPend = true
+static volatile bool inaPend = false;
+static const char* const INA_KEY = "inamap"; // flash: địa chỉ I2C của con INA đo từng kênh
 static float inaPeak = 0;                    // dòng lớn nhất trong 1 chu kỳ ghi biểu đồ (10 ms) -> bắt được đỉnh lúc khởi động
 static float inaVMin = 0;                    // áp thấp nhất trong 1 chu kỳ ghi biểu đồ -> thấy được sụt áp lúc khởi động
 static portMUX_TYPE inaMux = portMUX_INITIALIZER_UNLOCKED;
@@ -150,6 +153,22 @@ static void inaTask(void*) {
   uint32_t lastSlow = 0;
   for (;;) {
     float mA, v;
+    if (inaPend) {            // web vừa đổi con INA nào đo dòng nào: đổi ở đây vì chỉ task này được dùng bus I2C
+      uint8_t map[INA_MAX];
+      portENTER_CRITICAL(&inaMux);
+      memcpy(map, inaNew, sizeof(map));
+      inaPeak = 0;            // bỏ số đo của con INA cũ
+      inaVMin = 0;
+      portEXIT_CRITICAL(&inaMux);
+      inaAssign(map);
+      inaOk = false;
+      inaMA = 0;
+      inaV = 0;
+      for (int c = 0; c < INA_MAX; c++) inaChOk[c] = false;
+      vTaskDelay(pdMS_TO_TICKS(25));   // INA226 lấy trung bình 16 mẫu ~18 ms/kênh đo: chờ có số mới
+      lastSlow = millis() - 200;
+      inaPend = false;
+    }
     if (inaFound(0)) {
       vTaskDelay(1);
       if (inaRead(mA, v)) {   // đọc dòng + áp (~0.2 ms)
@@ -569,6 +588,54 @@ static void handleIna() {
            DHT_PIN, dhtOk ? 1 : 0, (float)dhtT, (float)dhtH);
   RQ.send(200, "application/json", b);
 }
+// ------------------------- Gán con INA nào đo dòng nào (web: Nâng cao -> Gán cảm biến INA) -------------------------
+// Đọc cách gán đã lưu. Lưu theo địa chỉ I2C nên đổi thứ tự dòng trong INA_LIST cũng không sai con.
+static bool inaLoadMap(uint8_t* map) {
+  uint8_t a[INA_MAX];
+  const int n = inaCount();
+  if (prefs.getBytesLength(INA_KEY) != (size_t)n) return false;
+  prefs.getBytes(INA_KEY, a, n);
+  uint32_t used = 0;
+  for (int c = 0; c < n; c++) {
+    int d = 0;
+    while (d < n && inaDevAddr(d) != a[c]) d++;
+    if (d == n || (used & (1u << d))) return false;   // INA_LIST đã đổi địa chỉ -> dùng mặc định
+    used |= 1u << d;
+    map[c] = d;
+  }
+  return true;
+}
+// /inaset?a=<địa chỉ, vd 65>&k=<khoá dòng, vd bom>  -> con INA ở địa chỉ a đo dòng k. Con đang đo k nhận lại dòng cũ của con a (đổi chỗ).
+// /inaset?reset=1 -> về mặc định theo INA_LIST. Lưu flash ngay. Trả {"ok":1,"sv":0|1}
+static void handleInaSet() {
+  const int n = inaCount();
+  uint8_t map[INA_MAX];
+  for (int c = 0; c < INA_MAX; c++) map[c] = c;
+  if (!RQ.hasArg("reset")) {
+    for (int c = 0; c < n; c++) map[c] = inaDevOf(c);
+    const int a = RQ.arg("a").toInt();
+    const String k = RQ.arg("k");
+    int to = -1, from = -1;
+    for (int c = 0; c < n; c++) {
+      if (k == inaKey(c)) to = c;
+      if (inaAddr(c) == a) from = c;
+    }
+    if (to < 0 || from < 0) { RQ.send(200, "application/json", "{\"ok\":0,\"err\":\"Sai địa chỉ INA hoặc tên dòng đo\"}"); return; }
+    const uint8_t t = map[to]; map[to] = map[from]; map[from] = t;
+  }
+  uint8_t addr[INA_MAX];
+  for (int c = 0; c < n; c++) addr[c] = inaDevAddr(map[c]);
+  const bool sv = prefs.putBytes(INA_KEY, addr, n) == (size_t)n;
+  portENTER_CRITICAL(&inaMux);
+  memcpy(inaNew, map, sizeof(inaNew));
+  portEXIT_CRITICAL(&inaMux);
+  inaPend = true;
+  for (int i = 0; i < 100 && inaPend; i++) delay(5);   // chờ inaTask đổi xong để lần đọc /ina kế tiếp đã đúng
+  if (inaPend) { RQ.send(200, "application/json", "{\"ok\":0,\"err\":\"ESP32 chưa đổi kịp, thử lại\"}"); return; }
+  char b[40];
+  snprintf(b, sizeof(b), "{\"ok\":1,\"sv\":%d}", sv ? 1 : 0);
+  RQ.send(200, "application/json", b);
+}
 // ------------------------- Tưới cây: relay bơm + cảm biến độ ẩm (điều khiển tay) -------------------------
 static bool pumpOn = false;
 static void pumpSet(bool on) {
@@ -654,6 +721,7 @@ static const Route ROUTES[] = {
   {"/pumpdata", handlePumpData},
   {"/pumpcmd", handlePumpCmd},
   {"/ina", handleIna},
+  {"/inaset", handleInaSet},
   {"/data", handleData},
   {"/params", sendParams},
   {"/cmd", handleCmd},
@@ -829,11 +897,13 @@ void setup() {
   xTaskCreatePinnedToCore(ldrTask, "ldr", 4096, nullptr, 2, nullptr, 1);
 
   int nIna = inaBegin();
+  uint8_t inaMap[INA_MAX];
+  if (inaLoadMap(inaMap)) inaAssign(inaMap);   // cách gán đã đổi trên web
   for (int c = 0; c < inaCount(); c++)
     Serial.printf("INA %s (0x%02X): %s\n", inaName(c), inaAddr(c),
                   inaType(c) == 226 ? "INA226 OK" : inaType(c) == 219 ? "INA219 OK" : "không thấy");
   if (nIna == 0) Serial.println("INA: KHÔNG thấy con nào trên I2C -> kiểm tra dây SDA 26 / SCL 25, VCC, GND, cầu hàn địa chỉ");
-  else xTaskCreatePinnedToCore(inaTask, "ina", 3072, nullptr, 1, nullptr, 0);
+  xTaskCreatePinnedToCore(inaTask, "ina", 3072, nullptr, 1, nullptr, 0);
 
   if (DHT_PIN >= 0) {
     dhtBegin(DHT_PIN);

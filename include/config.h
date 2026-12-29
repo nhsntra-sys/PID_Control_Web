@@ -61,7 +61,9 @@
 // Firmware tự nhận ra chip ở mỗi địa chỉ là INA219 hay INA226. Con nào chưa gắn thì tự bỏ qua.
 // Kênh ĐẦU TIÊN là INA động cơ: đọc nhanh ~1 kHz cho biểu đồ dòng / chạy tay. Các kênh còn lại đọc 5 lần/giây.
 // Mỗi dòng: { địa chỉ, tên hiện trên web, khoá ngắn (Serial/Teleplot, web), điện trở shunt Ω }
-// Điện trở shunt: đọc chữ in trên điện trở to trên module: R100 = 0.1 · R050 = 0.05 · R010 = 0.01 · R002 = 0.002
+// Con nào đo dòng nào còn đổi được trên web: Nâng cao -> "Gán cảm biến INA" (lưu trong ESP32, tắt nguồn không mất).
+// Bảng dưới chỉ là gán MẶC ĐỊNH: đã đổi trên web thì bản trên web thắng, bấm "Về mặc định" ở thẻ đó để quay lại bảng này.
+// Điện trở shunt (đi theo con INA ở địa chỉ đó): đọc chữ in trên điện trở to trên module: R100 = 0.1 · R050 = 0.05 · R010 = 0.01 · R002 = 0.002
 #define INA_SDA_PIN 26
 #define INA_SCL_PIN 25
 #define INA_LIST { \

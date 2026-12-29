@@ -182,3 +182,13 @@ Backup: `_backup/2026-12-27_truoc_nap_qua_wifi/`.
 - Bản mới chạy ổn 10 s mới chốt (`verifyRollbackLater`), treo trước đó thì bootloader quay về bản cũ.
 - Phân vùng mặc định đã có 2 vùng app 1.310.720 byte; firmware sau khi thêm khoảng 1,11 MB (85%). Vượt 1.310.720 là không build/nạp được.
 - Đã biên dịch + link đủ bằng bộ biên dịch ESP32 chính thức (Arduino 2.0.17, tải từ GitHub), thử `nap_code.py` với ESP32 giả lập. Chưa chạy trên board thật, chưa chạy file .bat trên Windows.
+
+## 29/12/2026 — Chọn trên web con INA nào đo dòng nào
+Yêu cầu: "làm 1 bản code có thể điều chỉnh cho 4 con INA ấy con nào là của dòng nào để tụi anh tự check luôn, ví dụ bật bơm mà trên web hiện dòng PV".
+Backup: `_backup/2026-12-29_truoc_gan_INA/`.
+- Web: Nâng cao → thẻ "Gán cảm biến INA": mỗi hàng là 1 con INA theo địa chỉ, có số dòng/áp trực tiếp, ô chọn dòng đo (Động cơ, Tấm pin, Ắc quy, Bơm),
+  nút bật/tắt bơm để thử. Chọn trùng dòng thì 2 con đổi chỗ. Lưu ngay vào flash (khoá `inamap`, lưu theo địa chỉ I2C).
+- API: `/inaset?a=<địa chỉ hệ 10>&k=<dongco|pin|acquy|bom>`, `/inaset?reset=1` về mặc định. `/ina` giữ nguyên dạng cũ.
+- `INA_LIST` trong `config.h` giờ là cách gán mặc định; đã đổi trên web thì bản lưu trong ESP32 thắng. Shunt đi theo con INA (địa chỉ), không theo tên dòng.
+- Con được gán "Động cơ" tự chuyển sang đọc nhanh ~1 kHz cho biểu đồ dòng / chạy tay. Đổi cấu hình I2C chỉ làm trong `inaTask`.
+- Đã biên dịch + link đủ bằng bộ biên dịch ESP32 (Arduino 2.0.17), thử giao diện với ESP32 giả lập. Chưa chạy trên board thật.

@@ -199,6 +199,11 @@ td{padding:7px 10px;border-bottom:1px solid #F0F1F3}
      <div class="msg" id="tuneMsg"></div>
      <div class="acts"><span class="sp"></span><button class="btn d" onclick="cmd(AM,'abort=1')">Huỷ</button><button class="btn p" onclick="tune()"><svg class="i"><use href="#i-wand-sparkles"/></svg>Bắt đầu Auto-tune</button></div></div>
    </div>
+   <div class="card" style="margin-top:12px"><h3><svg class="i"><use href="#i-gauge"/></svg>Gán cảm biến INA<span class="r">Con INA nào đo dòng nào</span></h3>
+    <p style="color:var(--mut);margin-top:0">Bật từng tải rồi xem con INA nào nhảy số, sau đó chọn đúng dòng cho con đó ở cột "Đang đo dòng". Ví dụ bật bơm mà con 0x41 nhảy thì chọn "Bơm" cho 0x41. Chọn trùng dòng thì hai con tự đổi chỗ cho nhau. Đổi xong là lưu ngay, tắt nguồn không mất.</p>
+    <div style="overflow-x:auto"><table><thead><tr><th>Con INA</th><th>Đang đo dòng</th><th>Dòng (mA)</th><th>Điện áp (V)</th><th>Chip</th></tr></thead><tbody id="mapT"><tr><td colspan="5">Đang đọc…</td></tr></tbody></table></div>
+    <div class="msg" id="mapMsg"></div>
+    <div class="acts" style="align-items:center;flex-wrap:wrap"><span style="color:var(--mut)">Thử bơm: <b id="mapPump">–</b></span><button class="btn bl" onclick="pump(1)"><svg class="i"><use href="#i-power"/></svg>Bật bơm</button><button class="btn" onclick="pump(0)">Tắt bơm</button><span class="sp"></span><button class="btn" onclick="mapDef()">Về mặc định</button></div></div>
   </div>
  </div>
  </div>
@@ -348,7 +353,21 @@ window.limSave=async()=>{try{const r=await get('/limset?m='+AM+'&pin='+$('limPin
  msg('limMsg',r.ok?'Đã lưu lúc '+now():(r.err||'Không lưu được'),r.ok?'ok':'bad')}catch(e){msg('limMsg','Không gửi được.','bad')}};
 window.home=async k=>{if(k==2&&!confirm('Trục '+(AM+1)+' sẽ chạy hết hành trình để dò 2 công tắc. Tiếp tục?'))return;await track(AM,0);await cmd(AM,'home='+k);msg('limMsg',k==2?'Đang dò 2 công tắc…':'Đang về gốc…','ok')};
 window.tune=async()=>{if(!confirm('Trục '+(AM+1)+' sẽ tự chạy qua lại để auto-tune. Tiếp tục?'))return;await track(AM,0);const ag=$('sAg').querySelector('.on').dataset.v;await cmd(AM,'tune='+ag);log('Thông tin','Bắt đầu auto-tune trục '+(AM+1))};
-function advLive(){const st=S.d[AM];if(!st)return;const L=st.lim;
+// Gán INA: mỗi hàng là 1 con INA (theo địa chỉ), S.i.ch xếp theo dòng đo nên phải sắp lại theo địa chỉ
+const JP={64:'không hàn',65:'hàn A0',68:'hàn A1',69:'hàn A0 + A1'},hx=a=>'0x'+a.toString(16).toUpperCase();
+let mapBusy=false,mapSig='';
+function drawMap(){const i=S.i;if(!i||!i.ch||mapBusy)return;const c=i.ch.slice().sort((a,b)=>a.a-b.a),sig=c.map(x=>x.a+':'+x.t).join();
+ if(sig!=mapSig){mapSig=sig;$('mapT').innerHTML=c.map(x=>'<tr><td><b>'+hx(x.a)+'</b> <span style="color:var(--mut)">'+(JP[x.a]||'')+'</span></td><td><select class="f" style="min-width:105px" aria-label="Dòng đo của INA '+hx(x.a)+'" data-a="'+x.a+'">'+i.ch.map(y=>'<option value="'+y.k+'">'+y.n+'</option>').join('')+'</select></td><td></td><td></td><td>'+(x.t?'INA'+x.t:'<span style="color:var(--mut)">không thấy</span>')+'</td></tr>').join('');
+  $('mapT').querySelectorAll('select').forEach(e=>e.onchange=()=>mapSet('a='+e.dataset.a+'&k='+e.value))}
+ c.forEach((x,n)=>{const w=$('mapT').rows[n].cells,e=w[1].firstChild;w[2].textContent=x.ok?fx(x.mA,0):'–';w[3].textContent=x.ok?fx(x.V,2):'–';if(document.activeElement!==e)e.value=x.k});
+ $('mapPump').textContent=S.p?S.p.on?'đang chạy':'đang tắt':'–'}
+async function mapSet(q){mapBusy=true;let t,c='bad';try{const r=await get('/inaset?'+q);
+  if(!r.ok)t=r.err||'Không đổi được';else{S.i=await get('/ina');S.it=Date.now();c=r.sv?'ok':'bad';
+   t='Hiện tại: '+S.i.ch.map(x=>x.n+' = '+hx(x.a)).join(', ')+(r.sv?'. Đã lưu lúc '+now():'. Lưu vào bộ nhớ lỗi, tắt nguồn sẽ mất');log('Thông tin','Gán lại INA: '+S.i.ch.map(x=>x.n+' = '+hx(x.a)).join(', '))}}
+ catch(e){t='Không gửi được. Kiểm tra kết nối, và ESP32 đã nạp bản code mới chưa.'}
+ mapBusy=false;if(document.activeElement)document.activeElement.blur();msg('mapMsg',t,c);render()}
+window.mapDef=()=>{if(confirm('Đưa cách gán 4 con INA về mặc định trong config.h?'))mapSet('reset=1')};
+function advLive(){drawMap();const st=S.d[AM];if(!st)return;const L=st.lim;
  $('lLv').textContent=L.pin<0?'–':L.lv?'HIGH':'LOW';$('lHit').textContent=L.hit?'Đang chạm'+(L.dir?(L.dir>0?' (khoá chiều +)':' (khoá chiều −)'):''):'Không';$('lHit').className=L.hit?'wt':'';
  $('lHome').textContent=L.hs?'Đang chạy…':L.homed?'Rồi':'Chưa';$('lSpan').textContent=L.sv?fx(L.span)+'°':'Chưa đo';
  $('tuneBar').style.width=(st.state==2?st.prog:0)+'%';$('tunePct').textContent=(st.state==2?st.prog:0)+'%';

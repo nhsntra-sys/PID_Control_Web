@@ -30,50 +30,66 @@ static bool writeReg(uint8_t a, uint8_t reg, uint16_t v) {
   return Wire.endTransmission() == 0;
 }
 
+// dev[kênh] = con INA (chỉ số trong INA_LIST) đang đo kênh đó. Mặc định con nào đo đúng dòng ghi cạnh nó trong INA_LIST.
+// type[] và DEF[].addr/.shunt đi theo CON INA (phần cứng); DEF[].name/.key đi theo KÊNH.
+static uint8_t dev[INA_MAX] = {0, 1, 2, 3};
+static_assert(INA_MAX == 4, "đổi INA_MAX thì sửa cả giá trị đầu của dev[]");
+static inline bool chOk(int ch) { return ch >= 0 && ch < N; }
+
+// INA226: đo liên tục shunt + bus, mỗi lần 1,1 ms. Kênh động cơ: không lấy trung bình (bắt đỉnh lúc khởi động);
+// các kênh khác: trung bình 16 mẫu cho số đỡ nhảy. INA219: cấu hình mặc định khi bật nguồn (±320 mV, 32 V) dùng được luôn.
+static void configAll() {
+  for (int c = 0; c < N; c++)
+    if (type[dev[c]] == 226) writeReg(DEF[dev[c]].addr, 0x00, c == 0 ? 0x4127 : 0x4527);
+}
+
 int inaBegin() {
   Wire.begin(INA_SDA_PIN, INA_SCL_PIN, 400000);
   Wire.setTimeOut(10);
   int found = 0;
-  for (int c = 0; c < N; c++) {
-    type[c] = 0;
-    Wire.beginTransmission(DEF[c].addr);
+  for (int d = 0; d < N; d++) {
+    type[d] = 0;
+    Wire.beginTransmission(DEF[d].addr);
     if (Wire.endTransmission() != 0) continue;
     uint16_t id = 0;
-    if (readReg(DEF[c].addr, 0xFE, id) && id == 0x5449) {
-      type[c] = 226;
-      // Đo liên tục shunt + bus, mỗi lần 1,1 ms. Kênh động cơ: không lấy trung bình (bắt đỉnh lúc khởi động);
-      // các kênh khác: trung bình 16 mẫu cho số đỡ nhảy.
-      writeReg(DEF[c].addr, 0x00, c == 0 ? 0x4127 : 0x4527);
-    } else {
-      type[c] = 219;   // cấu hình mặc định khi bật nguồn (±320 mV, 32 V) dùng được luôn
-    }
+    type[d] = (readReg(DEF[d].addr, 0xFE, id) && id == 0x5449) ? 226 : 219;
     found++;
   }
+  configAll();
   return found;
 }
 
-int inaCount() { return N; }
-bool inaFound(int ch) { return ch >= 0 && ch < N && type[ch] != 0; }
-int inaType(int ch) { return (ch >= 0 && ch < N) ? type[ch] : 0; }
-uint8_t inaAddr(int ch) { return (ch >= 0 && ch < N) ? DEF[ch].addr : 0; }
-const char* inaName(int ch) { return (ch >= 0 && ch < N) ? DEF[ch].name : ""; }
-const char* inaKey(int ch) { return (ch >= 0 && ch < N) ? DEF[ch].key : ""; }
+void inaAssign(const uint8_t* devOfCh) {
+  for (int c = 0; c < N; c++) dev[c] = devOfCh[c];
+  configAll();
+}
 
-static float shuntMV(int ch, uint16_t raw) { return (int16_t)raw * (type[ch] == 226 ? 0.0025f : 0.01f); }
+int inaCount() { return N; }
+uint8_t inaDevAddr(int d) { return chOk(d) ? DEF[d].addr : 0; }
+int inaDevOf(int ch) { return chOk(ch) ? dev[ch] : -1; }
+bool inaFound(int ch) { return chOk(ch) && type[dev[ch]] != 0; }
+int inaType(int ch) { return chOk(ch) ? type[dev[ch]] : 0; }
+uint8_t inaAddr(int ch) { return chOk(ch) ? DEF[dev[ch]].addr : 0; }
+const char* inaName(int ch) { return chOk(ch) ? DEF[ch].name : ""; }
+const char* inaKey(int ch) { return chOk(ch) ? DEF[ch].key : ""; }
+
+static float shuntMV(int d, uint16_t raw) { return (int16_t)raw * (type[d] == 226 ? 0.0025f : 0.01f); }
 
 bool inaReadCurrentCh(int ch, float& mA) {
   if (!inaFound(ch)) return false;
+  const int d = dev[ch];
   uint16_t sh;
-  if (!readReg(DEF[ch].addr, 0x01, sh)) return false;
-  mA = shuntMV(ch, sh) / DEF[ch].shunt;
+  if (!readReg(DEF[d].addr, 0x01, sh)) return false;
+  mA = shuntMV(d, sh) / DEF[d].shunt;
   return true;
 }
 
 bool inaReadCh(int ch, float& mA, float& volt) {
   if (!inaFound(ch)) return false;
+  const int d = dev[ch];
   uint16_t sh, bus;
-  if (!readReg(DEF[ch].addr, 0x01, sh) || !readReg(DEF[ch].addr, 0x02, bus)) return false;
-  mA = shuntMV(ch, sh) / DEF[ch].shunt;
-  volt = type[ch] == 226 ? bus * 0.00125f : (bus >> 3) * 0.004f;
+  if (!readReg(DEF[d].addr, 0x01, sh) || !readReg(DEF[d].addr, 0x02, bus)) return false;
+  mA = shuntMV(d, sh) / DEF[d].shunt;
+  volt = type[d] == 226 ? bus * 0.00125f : (bus >> 3) * 0.004f;
   return true;
 }

@@ -22,7 +22,7 @@ Phần cứng và chân nối giữ nguyên như project `PID_Control` cũ.
 | GPIO 32 | LDR 3 — trục động cơ 1 (cặp với LDR 1) |
 | GPIO 35 | LDR 2 — trục động cơ 2 |
 | GPIO 33 | LDR 4 — trục động cơ 2 (cặp với LDR 2) |
-| GPIO 26 / 25 | INA219 SDA / SCL |
+| GPIO 26 / 25 | SDA / SCL của 4 INA219/INA226 (0x40, 0x41, 0x44, 0x45). Con nào đo dòng nào: web → Nâng cao → **Gán cảm biến INA** |
 | GND | GND L298N + GND encoder (**bắt buộc chung mass**) |
 
 Bám sáng 2 trục: động cơ 1 so LDR 1 với LDR 3, động cơ 2 so LDR 2 với LDR 4 (đổi cặp được trên trang /ldr).
