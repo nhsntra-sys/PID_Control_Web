@@ -1,0 +1,893 @@
+// ============================================================================
+//  PID_Control_Web — điều khiển góc motor DC + encoder, có trang web theo dõi/điều khiển
+//  Board: ESP32 DOIT DevKit V1 + L298N.  Xem README.md để biết cách nối dây & sử dụng.
+//  2 động cơ (kênh A + B của L298N), mỗi động cơ có PID / auto-tune / chạy tay / bám sáng riêng.
+//  Trên web và API: tham số m=0 -> động cơ 1, m=1 -> động cơ 2 (không có m = động cơ 1).
+// ============================================================================
+#include <Arduino.h>
+#include <WebServer.h>
+#include <Preferences.h>
+#include "config.h"
+#include "hw.h"
+#include "controller.h"
+#include "tracker.h"
+#include "dht.h"         // DHT22 nhiệt độ / độ ẩm không khí (GPIO2)
+#include "ina.h"         // INA219/INA226 đo dòng: động cơ (0x40), tấm pin (0x41)... xem INA_LIST trong config.h
+#include "wifi_mgr.h"      // WiFi: phát riêng + vào mạng nhà (trang /wifi)
+#include "ota.h"           // nạp code qua WiFi (NAP_CODE.bat trên máy tính)
+#include "webpage.h"       // giao diện trang PID
+#include "webpage_ldr.h"   // giao diện trang LDR / bám sáng
+#include "webpage_enc.h"   // giao diện trang xem tín hiệu encoder
+#include "webpage_pump.h"  // giao diện trang tưới cây (bơm + độ ẩm)
+#include "webpage_app.h"   // giao diện chính "/" màu Solplanet (tổng quan, biểu đồ, nhật ký, nâng cao)
+
+static Controller ctrl[MOTOR_N];
+static Tracker trk[MOTOR_N];                 // bám sáng LDR: trk[0] lái động cơ 1, trk[1] lái động cơ 2 (dùng chung khoá ctrlMutex)
+static SemaphoreHandle_t ctrlMutex;
+static WebServer server(80);
+static Preferences prefs;
+static volatile float inaMA = 0, inaV = 0;   // dòng (mA), áp (V) của INA động cơ (kênh 0)
+static volatile float inaChMA[INA_MAX] = {0}, inaChV[INA_MAX] = {0};   // mọi kênh INA (kênh 0 = động cơ)
+static volatile bool inaChOk[INA_MAX] = {false};
+static volatile float dhtT = 0, dhtH = 0;     // DHT22: °C, %
+static volatile bool dhtOk = false;
+static volatile uint32_t dhtErr = 0;          // số lần đọc lỗi liên tiếp
+static volatile bool inaOk = false;
+static float inaPeak = 0;                    // dòng lớn nhất trong 1 chu kỳ ghi biểu đồ (10 ms) -> bắt được đỉnh lúc khởi động
+static float inaVMin = 0;                    // áp thấp nhất trong 1 chu kỳ ghi biểu đồ -> thấy được sụt áp lúc khởi động
+static portMUX_TYPE inaMux = portMUX_INITIALIZER_UNLOCKED;
+
+// Chạy tay: tự đặt PWM + chiều để đo dòng. Web phải gửi lại lệnh mỗi < 1.5 s, mất kết nối -> tự dừng
+static volatile bool manOn[MOTOR_N] = {false, false};
+static volatile float manU[MOTOR_N] = {0, 0};            // -1..1, dấu = chiều
+static volatile uint32_t manLast[MOTOR_N] = {0, 0};
+static volatile uint32_t manSess[MOTOR_N] = {0, 0};      // mã phiên chạy tay: lệnh giữ (keepalive) cũ/đến trễ không bật lại motor
+static const uint32_t MAN_TIMEOUT_MS = 2500; // không nhận lệnh giữ trong khoảng này -> tự dừng
+static volatile bool otaBusy = false;        // đang nạp code qua WiFi -> ép PWM 2 động cơ = 0
+static volatile float outU[MOTOR_N] = {0, 0};   // PWM thực sự xuất ra motor (-1..1, + = IN1/IN3 cao) — cho trang /enc
+static int rstReason = 0;                    // lý do khởi động lại lần gần nhất (để báo sụt áp/brownout lên web)
+
+// Công tắc hành trình: cấu hình từng động cơ (lưu flash)
+struct LimCfg { int8_t pin; uint8_t en; uint8_t inv; };   // inv = 1: chạm thì chân xuống LOW (đấu NO)
+struct HomeCfg { float span; uint8_t valid; uint8_t autoHome; };   // khoảng giữa 2 công tắc (MIN = 0°) + tự về gốc khi bật nguồn
+static HomeCfg homeCfg[MOTOR_N] = {{0, 0, 0}, {0, 0, 0}};
+static const char* const H_KEY[MOTOR_N] = {"home0", "home1"};
+static LimCfg limCfg[MOTOR_N] = {{LIM_PIN_M1_DEFAULT, 0, 0}, {LIM_PIN_M2_DEFAULT, 0, 0}};
+static volatile uint8_t limRawLv[MOTOR_N] = {0, 0};      // mức chân đọc được (để hiện lên web)
+static const int8_t LIM_CHOICES[] = LIM_PIN_CHOICES;
+static const char* const L_KEY[MOTOR_N] = {"lim0", "lim1"};
+static bool limPinOk(int p) { if (p < 0) return true; for (int8_t c : LIM_CHOICES) if (c == p) return true; return false; }
+static void limApplyPin(int m) {
+  int p = limCfg[m].pin;
+  if (p >= 0) pinMode(p, p >= 34 ? INPUT : INPUT_PULLUP);
+}
+
+#define LOCK()   xSemaphoreTake(ctrlMutex, portMAX_DELAY)
+#define UNLOCK() xSemaphoreGive(ctrlMutex)
+
+// ------------------------- Bộ đệm dữ liệu cho web -------------------------
+struct Sample { uint32_t t; float tgt[MOTOR_N], ref[MOTOR_N], pos[MOTOR_N], u[MOTOR_N], i, v; };
+static const uint32_t RING = 1024;           // ~10 s ở 100 mẫu/s
+static Sample* ring = nullptr;                // cấp phát trên heap trong setup() (RAM tĩnh của ESP32 có hạn)
+static volatile uint32_t ringSeq = 0;        // tổng số mẫu đã ghi
+static portMUX_TYPE ringMux = portMUX_INITIALIZER_UNLOCKED;
+
+static void ringPush(const Sample& s) {
+  portENTER_CRITICAL(&ringMux);
+  if (!ring) return;
+  ring[ringSeq % RING] = s;
+  ringSeq++;
+  portEXIT_CRITICAL(&ringMux);
+}
+
+// ------------------------- Lưu / đọc thông số -------------------------
+// Động cơ 1 giữ tên khoá cũ ("ver"/"p") nên thông số đã tune trước đây vẫn dùng được. Động cơ 2: "ver2"/"p2".
+static const uint32_t PARAM_VER = 3;
+static const char* const P_VER_KEY[MOTOR_N] = {"ver", "ver2"};
+static const char* const P_KEY[MOTOR_N] = {"p", "p2"};
+static void saveParams(int m, const CtrlParams& p) {
+  prefs.putUInt(P_VER_KEY[m], PARAM_VER);
+  prefs.putBytes(P_KEY[m], &p, sizeof(p));
+  Serial.printf("[Lưu] Đã lưu thông số động cơ %d vào flash\n", m + 1);
+}
+static CtrlParams loadParams(int m) {
+  CtrlParams p;
+  if (prefs.getUInt(P_VER_KEY[m], 0) == PARAM_VER && prefs.getBytesLength(P_KEY[m]) == sizeof(p)) {
+    prefs.getBytes(P_KEY[m], &p, sizeof(p));
+    Serial.printf("[Lưu] Động cơ %d: đã đọc thông số từ flash\n", m + 1);
+  } else {
+    Serial.printf("[Lưu] Động cơ %d: chưa có thông số đã lưu -> dùng mặc định (nên chạy Auto-tune)\n", m + 1);
+  }
+  return p;
+}
+
+// Bám sáng mặc định: động cơ 1 so LDR1 với LDR3, động cơ 2 so LDR2 với LDR4
+static TrackParams trackDefaults(int m) {
+  TrackParams p;
+  p.chA = m == 0 ? 0 : 1;
+  p.chB = m == 0 ? 2 : 3;
+  return p;
+}
+static const uint32_t TRACK_VER = 2;     // v2: 2 trục (v1 = 1 trục, cặp LDR1/LDR2)
+static const char* const T_KEY[MOTOR_N] = {"tp", "tp2"};
+static bool saveTrack(int m, const TrackParams& p) {
+  prefs.putUInt("tver", TRACK_VER);
+  bool ok = prefs.putBytes(T_KEY[m], &p, sizeof(p)) == sizeof(p);
+  Serial.printf("[Lưu] %s cài đặt bám sáng trục %d vào flash\n", ok ? "Đã lưu" : "LỖI khi lưu", m + 1);
+  return ok;
+}
+static TrackParams loadTrack(int m) {
+  TrackParams p = trackDefaults(m);
+  uint32_t ver = prefs.getUInt("tver", 0);
+  if ((ver == TRACK_VER || (ver == 1 && m == 0)) && prefs.getBytesLength(T_KEY[m]) == sizeof(p)) {
+    prefs.getBytes(T_KEY[m], &p, sizeof(p));
+    if (ver == 1) { p.chA = 0; p.chB = 2; }   // cài đặt cũ 1 trục: giữ ngưỡng/tốc độ/hướng, đổi cặp sang LDR1/LDR3
+  }
+  return p;
+}
+
+// ------------------------- Đọc LDR + bám sáng (LDR_HZ) -------------------------
+static void ldrTask(void*) {
+  TickType_t last = xTaskGetTickCount();
+  const TickType_t period = pdMS_TO_TICKS(1000 / LDR_HZ) ? pdMS_TO_TICKS(1000 / LDR_HZ) : 1;
+  int64_t prevUs = esp_timer_get_time();
+  for (;;) {
+    vTaskDelayUntil(&last, period);
+    float raw[LDR_N];
+    ldrRead(raw);                              // đọc ADC ngoài khoá (mất ~0.5 ms)
+    int64_t nowUs = esp_timer_get_time();
+    float dt = (float)(nowUs - prevUs) * 1e-6f;
+    prevUs = nowUs;
+    if (dt <= 0.f || dt > 0.5f) dt = 1.f / LDR_HZ;
+    LOCK();
+    for (int m = 0; m < MOTOR_N; m++) trk[m].update(raw, dt, ctrl[m]);
+    UNLOCK();
+  }
+}
+
+// ------------------------- Đọc INA (core 0): kênh động cơ ~1 kHz, các kênh khác 5 lần/giây -------------------------
+static void inaTask(void*) {
+  uint32_t lastSlow = 0;
+  for (;;) {
+    float mA, v;
+    if (inaFound(0)) {
+      vTaskDelay(1);
+      if (inaRead(mA, v)) {   // đọc dòng + áp (~0.2 ms)
+        inaOk = true;
+        inaMA = mA;
+        inaV = v;
+        inaChMA[0] = mA;
+        inaChV[0] = v;
+        inaChOk[0] = true;
+        portENTER_CRITICAL(&inaMux);
+        if (fabsf(mA) > fabsf(inaPeak)) inaPeak = mA;
+        if (inaVMin == 0 || v < inaVMin) inaVMin = v;
+        portEXIT_CRITICAL(&inaMux);
+      } else {
+        inaOk = false;
+        inaChOk[0] = false;
+        vTaskDelay(pdMS_TO_TICKS(200));
+      }
+    } else {
+      vTaskDelay(pdMS_TO_TICKS(20));   // không có INA động cơ -> chỉ đọc các kênh chậm
+    }
+    if (millis() - lastSlow >= 200) {
+      lastSlow = millis();
+      for (int c = 1; c < inaCount(); c++) {
+        if (!inaFound(c)) continue;
+        if (inaReadCh(c, mA, v)) { inaChMA[c] = mA; inaChV[c] = v; inaChOk[c] = true; }
+        else inaChOk[c] = false;
+      }
+    }
+  }
+}
+
+// ------------------------- Đọc DHT22 mỗi 2,5 s (core 0, xem dht.cpp) -------------------------
+static void dhtTask(void*) {
+  vTaskDelay(pdMS_TO_TICKS(1500));   // DHT22 cần ~1 s sau khi cấp nguồn
+  for (;;) {
+    float t, h;
+    if (dhtRead(t, h)) { dhtT = t; dhtH = h; dhtOk = true; dhtErr = 0; }
+    else if (++dhtErr >= 3) dhtOk = false;   // lỗi 3 lần liền mới báo mất cảm biến
+    vTaskDelay(pdMS_TO_TICKS(DHT_PERIOD_MS));
+  }
+}
+
+// ------------------------- Vòng điều khiển 1 kHz -------------------------
+static void controlTask(void*) {
+  TickType_t last = xTaskGetTickCount();
+  const TickType_t period = pdMS_TO_TICKS(1000 / CONTROL_HZ) ? pdMS_TO_TICKS(1000 / CONTROL_HZ) : 1;
+  int64_t prevUs = esp_timer_get_time();
+  uint32_t logDiv = 0;
+  for (;;) {
+    vTaskDelayUntil(&last, period);
+    int64_t nowUs = esp_timer_get_time();
+    float dt = (float)(nowUs - prevUs) * 1e-6f;
+    prevUs = nowUs;
+    if (dt <= 0.f || dt > 0.02f) dt = 1.f / CONTROL_HZ;
+
+    uint32_t nowMs = (uint32_t)(nowUs / 1000);
+    float u[MOTOR_N];
+    CtrlStatus st[MOTOR_N];
+    for (int m = 0; m < MOTOR_N; m++) {
+      int32_t c = encoderRead(m);
+      int lp = limCfg[m].pin;
+      uint8_t lv = lp >= 0 ? (uint8_t)digitalRead(lp) : 0;
+      limRawLv[m] = lv;
+      bool lhit = lp >= 0 && ((lv == HIGH) != (limCfg[m].inv != 0));
+      float lastLogical = ctrl[m].params().invert ? -outU[m] : outU[m];
+      LOCK();
+      ctrl[m].limitInput(lhit, lastLogical);
+      u[m] = ctrl[m].update(c, dt, nowMs);
+      if (ctrl[m].takeLimitEvent()) manOn[m] = false;   // chạm công tắc -> thoát chạy tay (PID tự lùi 10°)
+      bool inv = ctrl[m].params().invert;
+      st[m] = ctrl[m].status();
+      UNLOCK();
+      if (manOn[m] && (int32_t)(nowMs - manLast[m]) > (int32_t)MAN_TIMEOUT_MS) manOn[m] = false;   // web mất kết nối -> dừng
+      if (manOn[m]) {                                 // chạy tay: PWM thô, + = IN1/IN3 cao
+        float lg = ctrl[m].limitGate(inv ? -manU[m] : manU[m]);   // chặn chiều đang chạm công tắc
+        u[m] = lg; outU[m] = inv ? -lg : lg;
+      } else outU[m] = inv ? -u[m] : u[m];
+      if (otaBusy) { u[m] = 0; outU[m] = 0; }
+      motorWrite(m, outU[m]);
+    }
+
+    if (++logDiv >= CONTROL_HZ / LOG_HZ) {
+      logDiv = 0;
+      portENTER_CRITICAL(&inaMux);
+      float ip = inaPeak, vm = inaVMin;
+      inaPeak = 0;
+      inaVMin = 0;
+      portEXIT_CRITICAL(&inaMux);
+      if (ip == 0) ip = inaMA;
+      if (vm == 0) vm = inaV;
+      ringPush({nowMs, {st[0].target, st[1].target}, {st[0].ref, st[1].ref}, {st[0].pos, st[1].pos}, {u[0], u[1]}, ip, vm});
+    }
+  }
+}
+
+// ------------------------- Web + USB -------------------------
+static char jbuf[12288];
+
+// Một yêu cầu có thể đến từ WiFi (WebServer) hoặc từ USB/UART (trang DieuKhien_USB.html trên máy tính).
+// Các hàm xử lý dùng RQ.hasArg / RQ.arg / RQ.send nên chạy y hệt cho cả 2 đường.
+//  Máy tính gửi 1 dòng:   #<id> <đường dẫn>?<tham số>\n          vd: #12 /data?since=100&m=0
+//  ESP32 trả về:          \x02<id> <số byte>\n<nội dung>\x03
+// Các dòng Serial khác (nhật ký, lệnh gõ tay) vẫn dùng bình thường.
+struct Req {
+  bool usb = false;
+  static const int NMAX = 16;
+  String k[NMAX], v[NMAX];
+  int n = 0;
+  uint32_t id = 0;
+  bool hasArg(const char* key) {
+    if (!usb) return server.hasArg(key);
+    for (int i = 0; i < n; i++) if (k[i] == key) return true;
+    return false;
+  }
+  String arg(const char* key) {
+    if (!usb) return server.arg(key);
+    for (int i = 0; i < n; i++) if (k[i] == key) return v[i];
+    return String();
+  }
+  int args() { return usb ? n : server.args(); }
+  void send(int code, const char* type, const char* body) {
+    if (!usb) { server.send(code, type, body); return; }
+    sendUsb(code, body, strlen(body));
+  }
+  void sendP(int code, const char* type, PGM_P html) {
+    if (!usb) { server.send_P(code, type, html); return; }
+    sendUsb(code, html, strlen_P(html));
+  }
+  void sendUsb(int code, const char* body, size_t len) {
+    char h[40];
+    int hl = snprintf(h, sizeof(h), "\x02%lu %u %u\n", (unsigned long)id, (unsigned)code, (unsigned)len);
+    Serial.write((const uint8_t*)h, hl);
+    Serial.write((const uint8_t*)body, len);
+    Serial.write((uint8_t)0x03);
+  }
+};
+static Req RQ;
+static uint32_t usbLast = 0;        // lần cuối nhận yêu cầu qua USB -> tạm tắt in Teleplot cho đỡ nghẽn
+
+static void jsonEsc(char* dst, size_t n, const char* s) {
+  size_t j = 0;
+  for (; *s && j + 2 < n; s++) {
+    if (*s == '"' || *s == '\\') dst[j++] = '\\';
+    dst[j++] = *s;
+  }
+  dst[j] = 0;
+}
+
+// Động cơ được chọn trong yêu cầu web: m=0 (động cơ 1, mặc định) hoặc m=1 (động cơ 2)
+static int motorArg() {
+  if (!RQ.hasArg("m")) return 0;
+  return constrain((int)RQ.arg("m").toInt(), 0, MOTOR_N - 1);
+}
+
+static void handleData() {
+  const int mi = motorArg();
+  uint32_t since = RQ.hasArg("since") ? (uint32_t)strtoul(RQ.arg("since").c_str(), nullptr, 10) : 0;
+  uint32_t seq = ringSeq;
+  if (since > seq) since = 0;                        // ESP32 vừa khởi động lại
+  if (seq - since > RING - 8) since = seq - (RING - 8);
+  if (seq - since > 200) since = seq - 200;          // tối đa 200 mẫu / lần
+  if (RQ.hasArg("ns")) since = seq;                   // ns=1: chỉ lấy trạng thái, không kèm mẫu biểu đồ (giao diện chính dùng cho nhẹ)
+
+  int n = snprintf(jbuf, sizeof(jbuf), "{\"seq\":%lu,\"s\":[", (unsigned long)seq);
+  for (uint32_t i = since; i < seq; i++) {
+    Sample s;
+    portENTER_CRITICAL(&ringMux);
+    s = ring[i % RING];
+    portEXIT_CRITICAL(&ringMux);
+    n += snprintf(jbuf + n, sizeof(jbuf) - n, "%s[%lu,%.2f,%.2f,%.2f,%.3f,%.0f,%.2f]", i == since ? "" : ",",
+                  (unsigned long)s.t, s.tgt[mi], s.ref[mi], s.pos[mi], s.u[mi], s.i, s.v);
+    if (n > (int)sizeof(jbuf) - 1200) break;
+  }
+
+  LOCK();
+  CtrlStatus st = ctrl[mi].status();
+  MoveMetrics m = ctrl[mi].metrics();
+  const CtrlParams& p = ctrl[mi].params();
+  bool prof = p.useProfile, tuned = p.tuned;
+  float cpr = p.cpr;
+  bool lHit = ctrl[mi].limitHit();
+  int lDir = ctrl[mi].limitDir();
+  int hHomed = ctrl[mi].homed(), hStage = ctrl[mi].homeStage(), hValid = ctrl[mi].spanValid();
+  float hSpan = ctrl[mi].span();
+  int other[MOTOR_N];                                  // trạng thái cả 2 động cơ (hiện trên nút chọn động cơ)
+  for (int k = 0; k < MOTOR_N; k++) other[k] = manOn[k] ? 9 : (int)ctrl[k].status().state;
+  UNLOCK();
+  char msg[200];
+  jsonEsc(msg, sizeof(msg), st.msg);
+  n += snprintf(jbuf + n, sizeof(jbuf) - n,
+                "],\"st\":{\"state\":%d,\"msg\":\"%s\",\"pos\":%.2f,\"vel\":%.1f,\"tgt\":%.2f,\"u\":%.3f,"
+                "\"hold\":%d,\"prog\":%d,\"mode\":%d,\"tuned\":%d,\"cal\":%ld,\"cpr\":%.1f,"
+                "\"m\":{\"id\":%lu,\"from\":%.2f,\"to\":%.2f,\"os\":%.2f,\"ts\":%.0f,\"fe\":%.2f},"
+                "\"man\":%d,\"manU\":%.3f,\"ina\":%d,\"mA\":%.1f,\"V\":%.2f,\"up\":%lu,\"rst\":%d,\"mi\":%d,\"all\":[%d,%d],"
+                "\"lim\":{\"pin\":%d,\"en\":%d,\"inv\":%d,\"lv\":%d,\"hit\":%d,\"dir\":%d,"
+                "\"homed\":%d,\"hs\":%d,\"sv\":%d,\"span\":%.2f,\"auto\":%d}}}",
+                (int)st.state, msg, st.pos, st.vel, st.target, st.u, st.holding ? 1 : 0, st.tuneProgress,
+                prof ? 1 : 0, tuned ? 1 : 0, (long)st.calCounts, cpr, (unsigned long)m.id, m.from, m.to, m.overshoot, m.settleMs, m.finalErr,
+                manOn[mi] ? 1 : 0, (float)manU[mi], inaOk ? 1 : 0, (float)inaMA, (float)inaV, (unsigned long)(millis() / 1000), rstReason,
+                mi, other[0], other[1],
+                limCfg[mi].pin, limCfg[mi].en, limCfg[mi].inv, (int)limRawLv[mi], lHit ? 1 : 0, lDir,
+                hHomed, hStage, hValid, hSpan, homeCfg[mi].autoHome);
+  RQ.send(200, "application/json", jbuf);
+}
+
+static void sendParams() {
+  const int mi = motorArg();
+  LOCK();
+  CtrlParams p = ctrl[mi].params();
+  char rep[400];
+  jsonEsc(rep, sizeof(rep), ctrl[mi].tuneReport());
+  UNLOCK();
+  snprintf(jbuf, sizeof(jbuf),
+           "{\"kp\":%.6f,\"ki\":%.6f,\"kd\":%.7f,\"vmax\":%.1f,\"amax\":%.1f,\"udead\":%.3f,\"umax\":%.3f,"
+           "\"hold\":%.2f,\"K\":%.1f,\"tau\":%.4f,\"mode\":%d,\"inv\":%d,\"tuned\":%d,\"ag\":%d,\"cpr\":%.1f,"
+           "\"report\":\"%s\"}",
+           p.kp, p.ki, p.kd, p.vmax, p.amax, p.uDead, p.uMax, p.holdBand, p.K, p.tau, p.useProfile ? 1 : 0,
+           p.invert ? 1 : 0, p.tuned ? 1 : 0, p.aggress, p.cpr, rep);
+  RQ.send(200, "application/json", jbuf);
+}
+
+static void handleCmd() {
+  const int mi = motorArg();
+  Controller& c = ctrl[mi];
+  bool zero = false;
+  if (RQ.hasArg("man")) {               // chạy tay: man=-1..1&s=<mã phiên>[&start=1], man=off để dừng
+    String a = RQ.arg("man");
+    uint32_t sid = (uint32_t)strtoul(RQ.arg("s").c_str(), nullptr, 10);
+    bool ok = true;
+    if (a == "off") manOn[mi] = false;
+    else if (RQ.hasArg("start")) {      // chỉ lệnh "start" mới bật motor
+      LOCK();
+      trk[mi].setEnabled(false, c);         // ngắt PID + bám sáng của động cơ này
+      c.stop();
+      UNLOCK();
+      manU[mi] = constrain(a.toFloat(), -1.f, 1.f);
+      manLast[mi] = millis();
+      manSess[mi] = sid;
+      manOn[mi] = true;
+    } else if (manOn[mi] && sid == manSess[mi]) {   // lệnh giữ / đổi PWM của đúng phiên đang chạy
+      manU[mi] = constrain(a.toFloat(), -1.f, 1.f);
+      manLast[mi] = millis();
+    } else ok = false;                      // phiên đã dừng (bấm Dừng, hết giờ, ESP32 khởi động lại) -> bỏ qua
+    RQ.send(200, "application/json", ok ? "{\"ok\":1}" : "{\"ok\":0}");
+    return;
+  }
+  if (RQ.args() > (RQ.hasArg("m") ? 1 : 0)) manOn[mi] = false;   // lệnh khác (đặt góc, ngắt, tune...) -> thoát chạy tay
+  LOCK();
+  if (RQ.hasArg("target")) c.setTarget(RQ.arg("target").toFloat());
+  if (RQ.hasArg("jog")) c.jog(RQ.arg("jog").toFloat());
+  if (RQ.hasArg("stop")) c.stop();
+  if (RQ.hasArg("mode")) c.setMode(RQ.arg("mode") == "1");
+  if (RQ.hasArg("tune")) c.startTune((uint8_t)RQ.arg("tune").toInt());
+  if (RQ.hasArg("abort")) c.abortTune();
+  if (RQ.hasArg("cal")) c.startCal();
+  if (RQ.hasArg("calrun")) c.calRun(RQ.arg("calrun").toFloat());
+  if (RQ.hasArg("calok")) c.finishCal(RQ.arg("calok").toFloat());
+  if (RQ.hasArg("calcancel")) c.cancelCal();
+  if (RQ.hasArg("home")) { trk[mi].setEnabled(false, c); c.startHome(RQ.arg("home") == "2"); }   // home=2: dò 2 công tắc, home=1: về gốc
+  if (RQ.hasArg("zero")) zero = true;
+  if (zero) { encoderReset(mi); c.onZero(); }
+  UNLOCK();
+  RQ.send(200, "application/json", "{\"ok\":1}");
+}
+
+static void handleSet() {
+  const int mi = motorArg();
+  bool save = RQ.hasArg("save");
+  LOCK();
+  CtrlParams p = ctrl[mi].params();
+  if (RQ.hasArg("defaults")) { float c = p.cpr; p = CtrlParams(); p.cpr = c; }   // giữ số xung/vòng đã dò
+  auto rd = [](const char* k, float& v) { if (RQ.hasArg(k)) v = RQ.arg(k).toFloat(); };
+  rd("kp", p.kp); rd("ki", p.ki); rd("kd", p.kd);
+  rd("vmax", p.vmax); rd("amax", p.amax);
+  rd("udead", p.uDead); rd("umax", p.uMax); rd("hold", p.holdBand);
+  if (RQ.hasArg("inv")) p.invert = RQ.arg("inv") == "1";
+  if (RQ.hasArg("cpr")) { float c = RQ.arg("cpr").toFloat(); if (c >= 20.f && c <= 1e7f) p.cpr = c; }
+  // Chặn giá trị vô lý
+  p.uMax = constrain(p.uMax, 0.05f, 1.f);
+  p.uDead = constrain(p.uDead, 0.f, 0.8f);
+  p.vmax = constrain(p.vmax, 1.f, 20000.f);
+  p.amax = constrain(p.amax, 1.f, 500000.f);
+  p.holdBand = constrain(p.holdBand, 0.f, 10.f);
+  if (p.kp < 0) p.kp = 0;
+  if (p.ki < 0) p.ki = 0;
+  if (p.kd < 0) p.kd = 0;
+  ctrl[mi].setParams(p);
+  UNLOCK();
+  if (save) saveParams(mi, p);
+  sendParams();
+}
+
+// ------------------------- Web: trang LDR / bám sáng -------------------------
+static const char* const TRACK_STATE_NAME[] = {"Tắt", "Cân bằng", "Đang quay", "Chạm giới hạn", "Chờ motor"};
+
+// /ldrdata: giá trị 4 LDR + trạng thái bám sáng của CẢ 2 trục (ax[0] = động cơ 1, ax[1] = động cơ 2)
+static void handleLdrData() {
+  TrackStatus t[MOTOR_N];
+  CtrlStatus st[MOTOR_N];
+  LOCK();
+  for (int m = 0; m < MOTOR_N; m++) { t[m] = trk[m].status(); st[m] = ctrl[m].status(); }
+  UNLOCK();
+  int n = snprintf(jbuf, sizeof(jbuf), "{\"t\":%lu,\"v\":[", (unsigned long)millis());
+  for (int i = 0; i < LDR_N; i++) n += snprintf(jbuf + n, sizeof(jbuf) - n, "%s%.0f", i ? "," : "", t[0].v[i]);
+  n += snprintf(jbuf + n, sizeof(jbuf) - n, "],\"pin\":[");
+  for (int i = 0; i < LDR_N; i++) n += snprintf(jbuf + n, sizeof(jbuf) - n, "%s%d", i ? "," : "", ldrPin(i));
+  n += snprintf(jbuf + n, sizeof(jbuf) - n, "],\"ax\":[");
+  for (int m = 0; m < MOTOR_N; m++) {
+    char msg[200], cmsg[200];
+    jsonEsc(msg, sizeof(msg), t[m].msg);
+    jsonEsc(cmsg, sizeof(cmsg), st[m].msg);
+    n += snprintf(jbuf + n, sizeof(jbuf) - n,
+                  "%s{\"d\":%.0f,\"on\":%d,\"ts\":%d,\"tsn\":\"%s\",\"mv\":%d,\"msg\":\"%s\","
+                  "\"cs\":%d,\"cmsg\":\"%s\",\"pos\":%.2f,\"tgt\":%.2f,\"hold\":%d,\"man\":%d}",
+                  m ? "," : "", t[m].diff, t[m].on ? 1 : 0, (int)t[m].state, TRACK_STATE_NAME[(int)t[m].state], t[m].move, msg,
+                  (int)st[m].state, cmsg, st[m].pos, st[m].target, st[m].holding ? 1 : 0, manOn[m] ? 1 : 0);
+  }
+  snprintf(jbuf + n, sizeof(jbuf) - n, "]}");
+  RQ.send(200, "application/json", jbuf);
+}
+
+static void sendLdrParams(int saved = -1) {   // saved: -1 = không lưu, 0 = lưu lỗi, 1 = đã lưu flash
+  const int mi = motorArg();
+  LOCK();
+  TrackParams p = trk[mi].params();
+  UNLOCK();
+  snprintf(jbuf, sizeof(jbuf),
+           "{\"m\":%d,\"a\":%d,\"b\":%d,\"ths\":%.0f,\"thp\":%.0f,\"spd\":%.2f,\"inv\":%d,\"lim\":%d,"
+           "\"min\":%.1f,\"max\":%.1f,\"flt\":%.0f,\"auto\":%d,\"sv\":%d}",
+           mi, p.chA, p.chB, p.thStart, p.thStop, p.speed, p.invert ? 1 : 0, p.useLimits ? 1 : 0,
+           p.minDeg, p.maxDeg, p.filterMs, p.autoStart ? 1 : 0, saved);
+  RQ.send(200, "application/json", jbuf);
+}
+
+static void handleLdrSet() {
+  const int mi = motorArg();
+  bool save = RQ.hasArg("save");
+  LOCK();
+  TrackParams p = trk[mi].params();
+  if (RQ.hasArg("defaults")) p = trackDefaults(mi);
+  auto rd = [](const char* k, float& v) { if (RQ.hasArg(k)) v = RQ.arg(k).toFloat(); };
+  auto rb = [](const char* k, bool& v) { if (RQ.hasArg(k)) v = RQ.arg(k) == "1"; };
+  if (RQ.hasArg("a")) p.chA = (uint8_t)constrain(RQ.arg("a").toInt(), 0, LDR_N - 1);
+  if (RQ.hasArg("b")) p.chB = (uint8_t)constrain(RQ.arg("b").toInt(), 0, LDR_N - 1);
+  rd("ths", p.thStart); rd("thp", p.thStop); rd("spd", p.speed);
+  rd("min", p.minDeg); rd("max", p.maxDeg); rd("flt", p.filterMs);
+  rb("inv", p.invert); rb("lim", p.useLimits); rb("auto", p.autoStart);
+  trk[mi].setParams(p);
+  p = trk[mi].params();
+  UNLOCK();
+  int saved = save ? (saveTrack(mi, p) ? 1 : 0) : -1;
+  sendLdrParams(saved);
+}
+
+// /ldrcmd?track=0|1&m=0|1   hoặc   /ldrcmd?track=0|1&all=1 (cả 2 trục)
+static void handleLdrCmd() {
+  bool ok = true;
+  if (RQ.hasArg("track")) {
+    bool on = RQ.arg("track") == "1";
+    int m0 = RQ.hasArg("all") ? 0 : motorArg(), m1 = RQ.hasArg("all") ? MOTOR_N - 1 : m0;
+    for (int m = m0; m <= m1; m++) {
+      if (on) manOn[m] = false;             // đang chạy tay -> thoát chạy tay để bám sáng
+      LOCK();
+      if (!trk[m].setEnabled(on, ctrl[m])) ok = false;
+      UNLOCK();
+    }
+  }
+  RQ.send(200, "application/json", ok ? "{\"ok\":1}" : "{\"ok\":0}");
+}
+
+// ------------------------- Web: trang xem tín hiệu encoder -------------------------
+// /encdata: cả 2 encoder — mức A/B, số xung, số cạnh từng kênh, lỗi, PWM đang xuất
+static void handleEncData() {
+  int n = snprintf(jbuf, sizeof(jbuf), "{\"t\":%lu,\"e\":[", (unsigned long)millis());
+  for (int m = 0; m < MOTOR_N; m++) {
+    EncDiag d;
+    encDiagRead(m, d);
+    LOCK();
+    float cpr = ctrl[m].params().cpr;
+    CtrlStatus st = ctrl[m].status();
+    UNLOCK();
+    n += snprintf(jbuf + n, sizeof(jbuf) - n,
+                  "%s{\"a\":%d,\"b\":%d,\"pa\":%d,\"pb\":%d,\"c\":%ld,\"rel\":%ld,\"ea\":%lu,\"eb\":%lu,\"bad\":%lu,\"gl\":%lu,"
+                  "\"cpr\":%.1f,\"u\":%.3f,\"man\":%d,\"st\":%d}",
+                  m ? "," : "", d.a, d.b, d.pinA, d.pinB, (long)d.count, (long)d.rel, (unsigned long)d.edgeA, (unsigned long)d.edgeB,
+                  (unsigned long)d.bad, (unsigned long)d.glitch, cpr, (float)outU[m], manOn[m] ? 1 : 0, (int)st.state);
+  }
+  snprintf(jbuf + n, sizeof(jbuf) - n, "]}");
+  RQ.send(200, "application/json", jbuf);
+}
+
+// /enccap?m=&start=1 bắt đầu chụp; /enccap?m= đọc kết quả: [[µs, trạng thái], ...]
+static EncEvent* capTmp = nullptr;          // cấp phát trên heap trong setup()
+static void handleEncCap() {
+  const int mi = motorArg();
+  if (RQ.hasArg("start")) encCapStart(mi);
+  uint8_t s0 = 0;
+  uint32_t el = 0;
+  int cnt = capTmp ? encCapRead(mi, capTmp, s0, el) : 0;
+  int n = snprintf(jbuf, sizeof(jbuf), "{\"m\":%d,\"s0\":%d,\"el\":%lu,\"max\":%d,\"ev\":[", mi, s0, (unsigned long)el, ENC_CAP_N);
+  for (int i = 0; i < cnt && n < (int)sizeof(jbuf) - 40; i++)
+    n += snprintf(jbuf + n, sizeof(jbuf) - n, "%s[%lu,%d]", i ? "," : "", (unsigned long)capTmp[i].us, capTmp[i].s);
+  snprintf(jbuf + n, sizeof(jbuf) - n, "]}");
+  RQ.send(200, "application/json", jbuf);
+}
+
+// ------------------------- Bảng đường dẫn (dùng chung WiFi + USB) -------------------------
+static void handleIna() {
+  // {"ok":..,"mA":..,"V":.. (kênh động cơ, như cũ), "ch":[{"n":tên,"k":khoá,"a":địa chỉ,"t":219/226/0,"ok":..,"mA":..,"V":..},...]}
+  char b[720];
+  int n = snprintf(b, sizeof(b), "{\"ok\":%d,\"mA\":%.1f,\"V\":%.2f,\"ch\":[", inaOk ? 1 : 0, (float)inaMA, (float)inaV);
+  for (int c = 0; c < inaCount() && n < (int)sizeof(b) - 120; c++)
+    n += snprintf(b + n, sizeof(b) - n, "%s{\"n\":\"%s\",\"k\":\"%s\",\"a\":%d,\"t\":%d,\"ok\":%d,\"mA\":%.1f,\"V\":%.2f}",
+                  c ? "," : "", inaName(c), inaKey(c), inaAddr(c), inaType(c), inaChOk[c] ? 1 : 0, (float)inaChMA[c], (float)inaChV[c]);
+  snprintf(b + n, sizeof(b) - n, "],\"dht\":{\"pin\":%d,\"ok\":%d,\"t\":%.1f,\"h\":%.1f}}",
+           DHT_PIN, dhtOk ? 1 : 0, (float)dhtT, (float)dhtH);
+  RQ.send(200, "application/json", b);
+}
+// ------------------------- Tưới cây: relay bơm + cảm biến độ ẩm (điều khiển tay) -------------------------
+static bool pumpOn = false;
+static void pumpSet(bool on) {
+  pumpOn = on;
+#if PUMP_ACTIVE_LOW && PUMP_OFF_FLOAT
+  // Bật: kéo IN xuống 0V. Tắt: thả nổi chân, module relay tự kéo IN lên 5V nên nhả chắc chắn.
+  if (on) { pinMode(PUMP_RELAY_PIN, OUTPUT); digitalWrite(PUMP_RELAY_PIN, LOW); }   // lỡ ra 3,3V một chút thì relay vẫn tắt, vô hại
+  else pinMode(PUMP_RELAY_PIN, INPUT);
+#else
+  const int lv = (on ^ (PUMP_ACTIVE_LOW != 0)) ? HIGH : LOW;
+  digitalWrite(PUMP_RELAY_PIN, lv);   // đặt mức trước
+  pinMode(PUMP_RELAY_PIN, OUTPUT);
+  digitalWrite(PUMP_RELAY_PIN, lv);   // ghi lại sau khi bật OUTPUT (bản Arduino mới bỏ qua lệnh ghi trước pinMode)
+#endif
+}
+// /pumpdata: {"on":0|1,"raw":ADC,"pct":%,"do":0|1|-1}
+static void handlePumpData() {
+  uint32_t sum = 0;
+  for (int i = 0; i < 16; i++) sum += analogRead(SOIL_AO_PIN);
+  int raw = sum / 16;
+  float pct = 100.f * (SOIL_ADC_DRY - raw) / (float)(SOIL_ADC_DRY - SOIL_ADC_WET);
+  pct = constrain(pct, 0.f, 100.f);
+  int dO = SOIL_DO_PIN >= 0 ? digitalRead(SOIL_DO_PIN) : -1;
+  char b[80];
+  snprintf(b, sizeof(b), "{\"on\":%d,\"raw\":%d,\"pct\":%.0f,\"do\":%d}", pumpOn ? 1 : 0, raw, pct, dO);
+  RQ.send(200, "application/json", b);
+}
+// /pumpcmd?on=0|1
+static void handlePumpCmd() {
+  if (RQ.hasArg("on")) {
+    pumpSet(RQ.arg("on") == "1");
+    Serial.printf("Bơm: %s\n", pumpOn ? "BẬT" : "TẮT");
+  }
+  handlePumpData();
+}
+
+// /limset?m=0&pin=5&en=1&inv=0  -> đổi cấu hình công tắc hành trình của 1 động cơ (lưu flash)
+static void handleLimSet() {
+  const int mi = motorArg();
+  LimCfg c = limCfg[mi];
+  if (RQ.hasArg("pin")) { int p = RQ.arg("pin").toInt(); if (limPinOk(p)) c.pin = p; }
+  if (RQ.hasArg("en")) c.en = RQ.arg("en") == "1";
+  if (RQ.hasArg("inv")) c.inv = RQ.arg("inv") == "1";
+  if (RQ.hasArg("auto")) { homeCfg[mi].autoHome = RQ.arg("auto") == "1"; prefs.putBytes(H_KEY[mi], &homeCfg[mi], sizeof(HomeCfg)); }
+  if (c.pin >= 0 && c.pin == limCfg[1 - mi].pin && limCfg[1 - mi].en && c.en) {   // 2 động cơ không dùng chung 1 chân
+    RQ.send(200, "application/json", "{\"ok\":0,\"err\":\"Chân này đang dùng cho động cơ kia\"}");
+    return;
+  }
+  if (c.pin < 0) c.en = 0;
+  LOCK();
+  limCfg[mi] = c;
+  limApplyPin(mi);
+  ctrl[mi].limitEnable(c.en);
+  UNLOCK();
+  prefs.putBytes(L_KEY[mi], &c, sizeof(c));
+  char b[120];
+  snprintf(b, sizeof(b), "{\"ok\":1,\"pin\":%d,\"en\":%d,\"inv\":%d}", c.pin, c.en, c.inv);
+  RQ.send(200, "application/json", b);
+}
+
+// ------------------------- Nạp code qua WiFi: dừng hết trước khi ghi flash -------------------------
+static void otaStop() {
+  otaBusy = true;
+  pumpSet(false);
+  for (int m = 0; m < MOTOR_N; m++) {
+    manOn[m] = false;
+    LOCK();
+    trk[m].setEnabled(false, ctrl[m]);
+    ctrl[m].stop();
+    UNLOCK();
+  }
+  delay(20);     // chờ vòng điều khiển 1 kHz xuất PWM = 0
+}
+static void otaFail() { otaBusy = false; }   // nạp lỗi: code cũ chạy tiếp, động cơ vẫn đứng yên tới khi có lệnh mới
+
+struct Route { const char* path; void (*fn)(); };
+static const Route ROUTES[] = {
+  {"/", [] { RQ.sendP(200, "text/html", APP_HTML); }},      // giao diện chính mới
+  {"/pid", [] { RQ.sendP(200, "text/html", INDEX_HTML); }}, // trang PID cũ (dò xung, chạy tay, biểu đồ 100 Hz)
+  {"/ldr", [] { RQ.sendP(200, "text/html", LDR_HTML); }},
+  {"/enc", [] { RQ.sendP(200, "text/html", ENC_HTML); }},
+  {"/pump", [] { RQ.sendP(200, "text/html", PUMP_HTML); }},
+  {"/pumpdata", handlePumpData},
+  {"/pumpcmd", handlePumpCmd},
+  {"/ina", handleIna},
+  {"/data", handleData},
+  {"/params", sendParams},
+  {"/cmd", handleCmd},
+  {"/set", handleSet},
+  {"/limset", handleLimSet},
+  {"/ldrdata", handleLdrData},
+  {"/ldrparams", [] { sendLdrParams(); }},
+  {"/ldrset", handleLdrSet},
+  {"/ldrcmd", handleLdrCmd},
+  {"/encdata", handleEncData},
+  {"/enccap", handleEncCap},
+  {"/encreset", [] { encDiagReset(motorArg()); RQ.send(200, "application/json", "{\"ok\":1}"); }},
+};
+
+// ------------------------- Yêu cầu qua USB -------------------------
+static String urlDecode(const String& s) {
+  String o;
+  o.reserve(s.length());
+  for (size_t i = 0; i < s.length(); i++) {
+    char c = s[i];
+    if (c == '+') o += ' ';
+    else if (c == '%' && i + 2 < s.length()) { o += (char)strtol(s.substring(i + 1, i + 3).c_str(), nullptr, 16); i += 2; }
+    else o += c;
+  }
+  return o;
+}
+
+static void handleUsbRequest(const String& line) {   // line = "#<id> <đường dẫn>?<tham số>"
+  int sp = line.indexOf(' ');
+  if (sp < 0) return;
+  RQ.id = (uint32_t)strtoul(line.c_str() + 1, nullptr, 10);
+  String url = line.substring(sp + 1);
+  url.trim();
+  int q = url.indexOf('?');
+  String path = q < 0 ? url : url.substring(0, q);
+  RQ.n = 0;
+  if (q >= 0) {
+    String qs = url.substring(q + 1);
+    int st = 0;
+    while (st < (int)qs.length() && RQ.n < Req::NMAX) {
+      int amp = qs.indexOf('&', st);
+      if (amp < 0) amp = qs.length();
+      String kv = qs.substring(st, amp);
+      int eq = kv.indexOf('=');
+      if (kv.length()) {
+        RQ.k[RQ.n] = urlDecode(eq < 0 ? kv : kv.substring(0, eq));
+        RQ.v[RQ.n] = eq < 0 ? String() : urlDecode(kv.substring(eq + 1));
+        RQ.n++;
+      }
+      st = amp + 1;
+    }
+  }
+  usbLast = millis();
+  RQ.usb = true;
+  bool found = false;
+  for (const Route& r : ROUTES) if (path == r.path) { r.fn(); found = true; break; }
+  if (!found) RQ.send(404, "text/plain", "404");
+  RQ.usb = false;
+}
+
+// ------------------------- Lệnh qua Serial (như project cũ) -------------------------
+static int serM = 0;   // động cơ đang nhận lệnh Serial (gõ m1 / m2 để đổi)
+static void serialCommand(String s);
+static void handleSerial() {           // đọc Serial không chặn; dòng bắt đầu bằng '#' = yêu cầu từ trang USB
+  static char line[320];
+  static int len = 0;
+  while (Serial.available()) {
+    char ch = (char)Serial.read();
+    if (ch == '\r') continue;
+    if (ch != '\n') { if (len < (int)sizeof(line) - 1) line[len++] = ch; continue; }
+    line[len] = 0;
+    len = 0;
+    if (line[0] == '#') handleUsbRequest(String(line));
+    else serialCommand(String(line));
+  }
+}
+
+static void serialCommand(String s) {
+  s.trim();
+  if (s.length() == 0) return;
+  if (s == "m1" || s == "m2") { serM = s == "m2" ? 1 : 0; Serial.printf("Lệnh Serial giờ áp dụng cho động cơ %d\n", serM + 1); return; }
+  Controller& ctrl = ::ctrl[serM];
+  LOCK();
+  if (s == "stop") ctrl.stop();
+  else if (s == "zero") { encoderReset(serM); ctrl.onZero(); }
+  else if (s == "pid") ctrl.setMode(false);
+  else if (s == "profile") ctrl.setMode(true);
+  else if (s.startsWith("tune")) ctrl.startTune(s.length() > 4 ? (uint8_t)s.substring(4).toInt() : 1);
+  else if (s == "abort") ctrl.abortTune();
+  else if (s == "cal") { ctrl.startCal(); Serial.println("Dò xung/vòng: quay trục ra N vòng rồi gõ: calok N  (vd: calok 1)"); }
+  else if (s.startsWith("calok")) {
+    float n = s.length() > 5 ? s.substring(5).toFloat() : 1.f;
+    int32_t c = ctrl.status().calCounts;
+    if (ctrl.finishCal(n > 0 ? n : 1.f)) Serial.printf("Đếm %ld xung / %.2f vòng -> %.1f xung/vòng. Hãy chạy tune\n", (long)c, n, ctrl.params().cpr);
+    else Serial.println(ctrl.status().msg);
+  }
+  else if (s == "calcancel") ctrl.cancelCal();
+  else if (s == "p") {
+    const CtrlParams& p = ctrl.params();
+    Serial.printf("xung/vòng=%.1f Kp=%.6f Ki=%.6f Kd=%.7f vmax=%.0f amax=%.0f deadzone=%.3f umax=%.2f K=%.0f tau=%.3f mode=%s\n",
+                  p.cpr, p.kp, p.ki, p.kd, p.vmax, p.amax, p.uDead, p.uMax, p.K, p.tau, p.useProfile ? "profile" : "pid");
+    Serial.println(ctrl.tuneReport());
+  } else {
+    float a = s.toFloat();
+    ctrl.setTarget(a);
+    Serial.printf("Động cơ %d — góc đích mới: %.1f°\n", serM + 1, a);
+  }
+  UNLOCK();
+}
+
+void setup() {
+  pumpSet(false);                    // bơm TẮT ngay khi khởi động (xem pumpSet: thả nổi chân hoặc đặt mức rồi mới bật OUTPUT)
+  if (SOIL_DO_PIN >= 0) pinMode(SOIL_DO_PIN, INPUT);
+  Serial.setRxBufferSize(1024);
+  Serial.begin(SERIAL_BAUD);
+  delay(300);
+  Serial.println("\n=== PID_Control_Web ===");
+  rstReason = (int)esp_reset_reason();
+  Serial.printf("Lý do khởi động: %d%s\n", rstReason, rstReason == ESP_RST_BROWNOUT ? " = SỤT ÁP (brownout)" : "");
+  Serial.println("Lệnh Serial: m1 / m2 (chọn động cơ) | <số góc> | cal / calok N / calcancel | tune / tune0 / tune2 | stop | zero | pid | profile | p");
+
+  ring = (Sample*)calloc(RING, sizeof(Sample));          // ~44 KB
+  capTmp = (EncEvent*)calloc(ENC_CAP_N, sizeof(EncEvent));
+  if (!ring || !capTmp) Serial.println("LỖI: không đủ RAM cho bộ đệm biểu đồ");
+
+  prefs.begin("pidweb", false);
+  encoderBegin();
+  motorBegin();
+  for (int m = 0; m < MOTOR_N; m++) {
+    CtrlParams p = loadParams(m);
+    if (p.cpr < 1.f) p.cpr = ENC_COUNTS_PER_REV;   // chưa dò -> lấy giá trị trong config.h
+    // Một lần duy nhất sau khi lắp hộp số 120 rpm + mâm xoay 1:20: ghi số xung mới (63633) vào flash
+    if (!prefs.getBool("mam20b", false)) {
+      p.cpr = ENC_COUNTS_PER_REV;
+      saveParams(m, p);
+    }
+    Serial.printf("Động cơ %d: số xung/vòng trục ra %.1f\n", m + 1, p.cpr);
+    ctrl[m].begin(p);
+  }
+  prefs.putBool("mam20b", true);
+  for (int m = 0; m < MOTOR_N; m++) {           // công tắc hành trình
+    LimCfg c;
+    if (prefs.getBytesLength(L_KEY[m]) == sizeof(c)) { prefs.getBytes(L_KEY[m], &c, sizeof(c)); if (limPinOk(c.pin)) limCfg[m] = c; }
+    limApplyPin(m);
+    ctrl[m].limitEnable(limCfg[m].en);
+    if (prefs.getBytesLength(H_KEY[m]) == sizeof(HomeCfg)) prefs.getBytes(H_KEY[m], &homeCfg[m], sizeof(HomeCfg));
+    ctrl[m].setSpan(homeCfg[m].span, homeCfg[m].valid);
+    Serial.printf("Công tắc hành trình động cơ %d: GPIO %d, %s\n", m + 1, limCfg[m].pin, limCfg[m].en ? "BẬT" : "tắt (bật trên web)");
+  }
+  ctrlMutex = xSemaphoreCreateMutex();
+  xTaskCreatePinnedToCore(controlTask, "ctrl", 4096, nullptr, configMAX_PRIORITIES - 2, nullptr, 1);
+  delay(50);
+  for (int m = 0; m < MOTOR_N; m++)                // tự về gốc (tìm công tắc MIN) khi bật nguồn
+    if (limCfg[m].en && homeCfg[m].autoHome && homeCfg[m].valid) {
+      LOCK(); bool ok = ctrl[m].startHome(false); UNLOCK();
+      Serial.printf("Động cơ %d: tự về gốc %s\n", m + 1, ok ? "..." : "không chạy được");
+    }
+
+  // Bám sáng LDR
+  ldrBegin();
+  uint8_t mask = 0;
+  for (int i = 0; i < LDR_N; i++) if (ldrPin(i) >= 0) mask |= 1 << i;
+  Serial.printf("LDR 1..4: GPIO %d, %d, %d, %d (-1 = chưa gắn)\n", ldrPin(0), ldrPin(1), ldrPin(2), ldrPin(3));
+  for (int m = 0; m < MOTOR_N; m++) {
+    TrackParams tp = loadTrack(m);
+    LOCK();
+    trk[m].begin(tp, mask);
+    if (tp.autoStart) trk[m].setEnabled(true, ctrl[m]);
+    UNLOCK();
+    Serial.printf("Bám sáng trục %d (động cơ %d): LDR %d vs LDR %d, %s\n", m + 1, m + 1, tp.chA + 1, tp.chB + 1,
+                  tp.autoStart ? "tự bật" : "tắt (bật trên web)");
+  }
+  xTaskCreatePinnedToCore(ldrTask, "ldr", 4096, nullptr, 2, nullptr, 1);
+
+  int nIna = inaBegin();
+  for (int c = 0; c < inaCount(); c++)
+    Serial.printf("INA %s (0x%02X): %s\n", inaName(c), inaAddr(c),
+                  inaType(c) == 226 ? "INA226 OK" : inaType(c) == 219 ? "INA219 OK" : "không thấy");
+  if (nIna == 0) Serial.println("INA: KHÔNG thấy con nào trên I2C -> kiểm tra dây SDA 26 / SCL 25, VCC, GND, cầu hàn địa chỉ");
+  else xTaskCreatePinnedToCore(inaTask, "ina", 3072, nullptr, 1, nullptr, 0);
+
+  if (DHT_PIN >= 0) {
+    dhtBegin(DHT_PIN);
+    xTaskCreatePinnedToCore(dhtTask, "dht", 3072, nullptr, 1, nullptr, 0);   // PHẢI ở core 0 (xem dht.cpp)
+    Serial.printf("DHT22: GPIO %d (đọc mỗi %d ms, xem /ina hoặc giao diện chính)\n", DHT_PIN, DHT_PERIOD_MS);
+  }
+
+  wifiBegin();
+  for (const Route& r : ROUTES) server.on(r.path, r.fn);   // cùng bảng đường dẫn cho WiFi và USB
+  wifiRoutes(server);
+  otaRoutes(server, otaStop, otaFail);
+  server.onNotFound([] { server.send(404, "text/plain", "404"); });
+  server.begin();
+}
+
+void loop() {
+  server.handleClient();
+  wifiLoop();
+  otaLoop();
+  handleSerial();
+
+  static uint32_t lastPrint = 0;
+  static char rep[320];
+  CtrlStatus st[MOTOR_N];
+  TrackStatus ts[MOTOR_N];
+  for (int m = 0; m < MOTOR_N; m++) {
+    LOCK();
+    bool save = ctrl[m].takeSaveRequest();
+    bool hsave = ctrl[m].takeHomeSave();
+    float hspan = ctrl[m].span();
+    CtrlParams p = ctrl[m].params();
+    st[m] = ctrl[m].status();
+    ts[m] = trk[m].status();
+    if (save) strlcpy(rep, ctrl[m].tuneReport(), sizeof(rep));
+    UNLOCK();
+    if (hsave) {
+      homeCfg[m].span = hspan; homeCfg[m].valid = 1;
+      prefs.putBytes(H_KEY[m], &homeCfg[m], sizeof(HomeCfg));
+      Serial.printf("Động cơ %d: đã lưu khoảng 2 công tắc = %.2f°\n", m + 1, hspan);
+    }
+    if (save) {
+      saveParams(m, p);
+      Serial.printf("Động cơ %d: %s\n", m + 1, rep);
+    }
+  }
+  // In trạng thái ra Serial 5 lần/giây (định dạng Teleplot/Serial Plotter được)
+  if (millis() - lastPrint > 200 && millis() - usbLast > 3000) {   // đang dùng trang USB -> không in Teleplot
+    lastPrint = millis();
+    Serial.printf(">target:%.2f\n>pos:%.2f\n>ldrDiff:%.0f\n", st[0].target, st[0].pos, ts[0].diff);
+    Serial.printf(">target2:%.2f\n>pos2:%.2f\n>ldrDiff2:%.0f\n", st[1].target, st[1].pos, ts[1].diff);
+    if (inaOk) Serial.printf(">dong_mA:%.1f\n>ap_V:%.2f\n", (float)inaMA, (float)inaV);
+    for (int c = 1; c < inaCount(); c++)
+      if (inaChOk[c]) Serial.printf(">%s_mA:%.1f\n>%s_V:%.2f\n", inaKey(c), (float)inaChMA[c], inaKey(c), (float)inaChV[c]);
+    if (dhtOk) Serial.printf(">nhiet_do_C:%.1f\n>do_am_kk:%.1f\n", (float)dhtT, (float)dhtH);
+  }
+  delay(1);
+}
