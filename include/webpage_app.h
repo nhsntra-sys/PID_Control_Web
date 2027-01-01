@@ -1,7 +1,7 @@
 #pragma once
 #include <Arduino.h>
 // Giao diện chính "/" (màu Solplanet, giống giaodien_moi.py): Tổng quan, Biểu đồ, Nhật ký, Nâng cao (mật khẩu 1111).
-// Chỉ dùng API có sẵn: /data /ldrdata /pumpdata /pumpcmd /cmd /ldrcmd /params /set /ldrparams /ldrset /limset.
+// Chỉ dùng API có sẵn: /data /ldrdata /pumpdata /pumpcmd /cmd /ldrcmd /params /set /ldrparams /ldrset /limset /ina /inaset /luxset.
 // Sửa file nguồn trong Claude (app_tpl.html) rồi sinh lại file này; trang PID cũ chuyển sang /pid.
 static const char APP_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
 <html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -88,13 +88,23 @@ td{padding:7px 10px;border-bottom:1px solid #F0F1F3}
    <div class="row r4">
     <div class="card kpi"><div class="t">Công suất tấm pin</div><div class="v"><svg class="i"><use href="#i-sun"/></svg><b id="kPv">–</b><small>W</small></div></div>
     <div class="card kpi b"><div class="t">Điện áp ắc quy</div><div class="v"><svg class="i"><use href="#i-battery-charging"/></svg><b id="kV">–</b><small>V</small></div></div>
-    <div class="card kpi"><div class="t">Công suất động cơ</div><div class="v"><svg class="i"><use href="#i-zap"/></svg><b id="kP">–</b><small>W</small></div></div>
+    <div class="card kpi"><div class="t">Công suất tải</div><div class="v"><svg class="i"><use href="#i-zap"/></svg><b id="kP">–</b><small>W</small></div></div>
     <div class="card kpi b"><div class="t">Nhiệt độ không khí</div><div class="v"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z"/></svg><b id="kT">–</b><small id="kH">°C</small></div></div>
    </div>
-   <div class="card"><h3>Công suất theo thời gian<span class="r" id="pInfo">Tấm pin và động cơ, 10 phút gần nhất</span></h3><svg class="chart" id="chP"></svg></div>
+   <div class="card"><h3>Công suất theo thời gian<span class="r" id="pInfo">Tấm pin và tải, 10 phút gần nhất</span></h3><svg class="chart" id="chP"></svg></div>
    <div class="card"><h3><svg class="i"><use href="#i-gauge"/></svg>Đo điện và môi trường<span class="r" id="inaInfo">Cảm biến INA chung bus I²C (SDA 26, SCL 25)</span></h3>
     <table><thead><tr><th>Nhánh đo</th><th>Địa chỉ</th><th>Chip</th><th>Điện áp (V)</th><th>Dòng (mA)</th><th>Công suất (W)</th></tr></thead><tbody id="inaT"><tr><td colspan="6">Đang đọc…</td></tr></tbody></table>
+    <div class="msg bad" id="inaMsg"></div>
     <div class="kv" style="margin-top:10px;grid-template-columns:160px 1fr"><span>DHT22 (GPIO2)</span><span id="dhtT">–</span></div></div>
+   <div class="card"><h3><svg class="i"><use href="#i-sun"/></svg>Bức xạ và hiệu suất (PR)<span class="r" id="luxInfo">Cảm biến SEN0540, số ước tính</span></h3>
+    <div class="items" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr))">
+      <div class="it"><svg class="i"><use href="#i-sun"/></svg><div><span class="c">Độ rọi</span><b id="xLx">–</b></div></div>
+      <div class="it"><svg class="i"><use href="#i-sun"/></svg><div><span class="c">Bức xạ ước tính</span><b id="xG">–</b></div></div>
+      <div class="it"><svg class="i"><use href="#i-gauge"/></svg><div><span class="c">PR tức thời</span><b id="xPr">–</b></div></div>
+      <div class="it"><svg class="i"><use href="#i-gauge"/></svg><div><span class="c">PR tích luỹ</span><b id="xPra">–</b></div></div>
+      <div class="it"><svg class="i"><use href="#i-zap"/></svg><div><span class="c">Điện năng tấm pin</span><b id="xE">–</b></div></div>
+      <div class="it"><svg class="i"><use href="#i-chart-spline"/></svg><div><span class="c">Bức xạ cộng dồn</span><b id="xH">–</b></div></div>
+    </div><div class="msg" id="xMsg"></div></div>
    <div class="row r2">
     <div class="card"><h3>Vị trí tấm pin<span class="r" id="trkInfo"></span></h3>
      <div class="items">
@@ -154,6 +164,8 @@ td{padding:7px 10px;border-bottom:1px solid #F0F1F3}
   <div class="card"><h3>Góc trục 2<span class="r">thực và đích, độ</span></h3><svg class="chart s" id="chA1"></svg></div>
   <div class="card"><h3>Chênh lệch LDR<span class="r">giá trị lệch A − B mỗi trục</span></h3><svg class="chart s" id="chL"></svg></div>
   <div class="card"><h3>Độ ẩm đất<span class="r">%</span></h3><svg class="chart s" id="chS"></svg></div>
+  <div class="card"><h3>Bức xạ ước tính<span class="r">W/m²</span></h3><svg class="chart s" id="chG"></svg></div>
+  <div class="card"><h3>PR tức thời<span class="r">%, ước tính</span></h3><svg class="chart s" id="chR"></svg></div>
  </div></div>
  <!-- ======== NHẬT KÝ ======== -->
  <div class="page"><div class="grid">
@@ -200,10 +212,17 @@ td{padding:7px 10px;border-bottom:1px solid #F0F1F3}
      <div class="acts"><span class="sp"></span><button class="btn d" onclick="cmd(AM,'abort=1')">Huỷ</button><button class="btn p" onclick="tune()"><svg class="i"><use href="#i-wand-sparkles"/></svg>Bắt đầu Auto-tune</button></div></div>
    </div>
    <div class="card" style="margin-top:12px"><h3><svg class="i"><use href="#i-gauge"/></svg>Gán cảm biến INA<span class="r">Con INA nào đo dòng nào</span></h3>
-    <p style="color:var(--mut);margin-top:0">Bật từng tải rồi xem con INA nào nhảy số, sau đó chọn đúng dòng cho con đó ở cột "Đang đo dòng". Ví dụ bật bơm mà con 0x41 nhảy thì chọn "Bơm" cho 0x41. Chọn trùng dòng thì hai con tự đổi chỗ cho nhau. Đổi xong là lưu ngay, tắt nguồn không mất.</p>
+    <p style="color:var(--mut);margin-top:0">Bật bơm hoặc cho động cơ chạy rồi xem con INA nào nhảy số, sau đó chọn đúng dòng cho con đó ở cột "Đang đo dòng". Ví dụ bật bơm mà con 0x41 nhảy thì chọn "Tải" cho 0x41. Chọn trùng dòng thì hai con tự đổi chỗ cho nhau. Đổi xong là lưu ngay, tắt nguồn không mất.</p>
     <div style="overflow-x:auto"><table><thead><tr><th>Con INA</th><th>Đang đo dòng</th><th>Dòng (mA)</th><th>Điện áp (V)</th><th>Chip</th></tr></thead><tbody id="mapT"><tr><td colspan="5">Đang đọc…</td></tr></tbody></table></div>
     <div class="msg" id="mapMsg"></div>
     <div class="acts" style="align-items:center;flex-wrap:wrap"><span style="color:var(--mut)">Thử bơm: <b id="mapPump">–</b></span><button class="btn bl" onclick="pump(1)"><svg class="i"><use href="#i-power"/></svg>Bật bơm</button><button class="btn" onclick="pump(0)">Tắt bơm</button><span class="sp"></span><button class="btn" onclick="mapDef()">Về mặc định</button></div></div>
+   <div class="card" style="margin-top:12px"><h3><svg class="i"><use href="#i-sun"/></svg>Cảm biến bức xạ và PR<span class="r" id="luxNow"></span></h3>
+    <p style="color:var(--mut);margin-top:0">Cảm biến SEN0540 đo lux, ESP32 chia cho hệ số để ra W/m². Hệ số 120 chỉ gần đúng. Nếu mượn được máy đo bức xạ, đặt máy cạnh cảm biến, cùng hướng với tấm pin, lúc trời nắng ổn định rồi nhập số của máy vào ô hiệu chuẩn.</p>
+    <div class="form"><div><label for="x_k">Hệ số lux / (W/m²)</label><input class="f" id="x_k"><div class="h">20 – 500, mặc định 120</div></div>
+     <div><label for="x_wp">Công suất tấm pin</label><input class="f" id="x_wp"><div class="h">Wp, ghi trên tem sau tấm pin</div></div>
+     <div><label for="x_ref">Hiệu chuẩn: máy đo đang chỉ</label><div class="axc"><input class="f" id="x_ref" placeholder="W/m², ví dụ 850"><button class="btn" onclick="luxCal()">Hiệu chuẩn</button></div><div class="h">Tự tính lại hệ số và lưu</div></div></div>
+    <div class="msg" id="luxMsg"></div>
+    <div class="acts"><button class="btn" onclick="luxRst()"><svg class="i"><use href="#i-rotate-ccw"/></svg>Tính PR lại từ 0</button><span class="sp"></span><button class="btn p" onclick="luxSave()"><svg class="i"><use href="#i-save"/></svg>Lưu</button></div></div>
   </div>
  </div>
  </div>
@@ -218,7 +237,7 @@ const RST={4:'phần mềm bị treo (panic)',5:'watchdog',6:'watchdog',7:'watch
 const LIMS=[-1,5,15,12,2,0,39];
 let page=0,AM=0,AX=2,ok=false,fails=0,lastUp=-1;
 const S={d:[null,null],l:null,p:null,i:null};
-const H={Pv:[],P:[],a0:[],t0:[],a1:[],t1:[],l0:[],l1:[],s:[]};const REC=[];window.REC=REC;
+const H={Pv:[],P:[],a0:[],t0:[],a1:[],t1:[],l0:[],l1:[],s:[],G:[],R:[]};const REC=[];window.REC=REC;
 let lastRec=0,alerts=[],nCrit=0,nWarn=0;
 // ---------- tiện ích ----------
 async function get(u,ms=4000){const c=new AbortController(),to=setTimeout(()=>c.abort(),ms);try{const r=await fetch(u,{signal:c.signal});return await r.json()}finally{clearTimeout(to)}}
@@ -266,16 +285,18 @@ async function poll(){try{await readData(0);await readData(1);S.l=await get('/ld
 function inaCh(k){const i=S.i;if(!i||!i.ch)return null;const c=i.ch.find(c=>c.k==k);return c&&c.ok?c:null}
 function push(a,v,n=600){a.push(v);if(a.length>n)a.shift()}
 function sample(){const t=Date.now();if(t-lastRec<1000)return;lastRec=t;const d0=S.d[0],d1=S.d[1],l=S.l,p=S.p;
- const P=d0.ina?d0.V*d0.mA/1000:null;push(H.P,[t,P]);const pv=inaCh('pin'),Pv=pv?pv.V*pv.mA/1000:null;push(H.Pv,[t,Pv]);
+ const P=d0.ina?d0.V*d0.mA/1000:null;push(H.P,[t,P]);const ac=inaCh('acquy'),pv=inaCh('pin'),Pv=pv?pv.V*pv.mA/1000:null;push(H.Pv,[t,Pv]);
  const dh=S.i&&S.i.dht&&S.i.dht.ok?S.i.dht:null;push(H.a0,[t,d0.pos]);push(H.t0,[t,d0.tgt]);push(H.a1,[t,d1.pos]);push(H.t1,[t,d1.tgt]);
  push(H.l0,[t,l.ax[0].d]);push(H.l1,[t,l.ax[1].d]);push(H.s,[t,p.pct]);
- REC.push([new Date(t).toLocaleString('vi-VN'),fx(d0.V,2),fx(d0.mA,0),fx(P,2),fx(d0.pos,2),fx(d0.tgt,2),fx(d1.pos,2),fx(d1.tgt,2),p.pct,p.on,pv?fx(pv.V,2):'',pv?fx(pv.mA,0):'',fx(Pv,2),dh?dh.t:'',dh?dh.h:'']);if(REC.length>36000)REC.shift();
+ const x=S.i&&S.i.lux&&S.i.lux.ok?S.i.lux:null;push(H.G,[t,x?x.g:null]);push(H.R,[t,x&&x.pr>=0?x.pr*100:null]);
+ REC.push([new Date(t).toLocaleString('vi-VN'),fx(d0.V,2),fx(d0.mA,0),fx(P,2),fx(d0.pos,2),fx(d0.tgt,2),fx(d1.pos,2),fx(d1.tgt,2),p.pct,p.on,pv?fx(pv.V,2):'',pv?fx(pv.mA,0):'',fx(Pv,2),dh?dh.t:'',dh?dh.h:'',x?x.lx:'',x?x.g:'',x&&x.pr>=0?fx(x.pr*100,1):'',ac?fx(ac.V,2):'',ac?fx(ac.mA,0):'',ac?fx(ac.V*ac.mA/1000,2):'']);if(REC.length>36000)REC.shift();
  if(page<2)drawAll()}
 // ---------- hiển thị ----------
 function stName(st,trk){if(!st)return'–';if(st.man)return'Chạy tay';if(trk&&trk.on)return'Bám sáng';return st.state==1&&st.hold?'Đã tới đích, giữ':SN[st.state]}
 function render(){$('cDot').style.background=ok?'var(--ok)':fails?'var(--bad)':'#8A909B';$('cT').textContent=ok?'Đã kết nối':fails>1?'Mất kết nối':fails?'Chậm…':'Đang kết nối';
  $('ipT').textContent=location.host;$('sIp').textContent=location.host||'–';$('sConn').textContent=$('cT').textContent;$('sDot').style.background=$('cDot').style.background;
  const d0=S.d[0],d1=S.d[1],l=S.l,p=S.p;if(!d0||!d1||!l)return;
+ renderLux();
  if(d0.ina){$('kP').textContent=fx(d0.V*d0.mA/1000,2)}
  renderIna(d0);
  $('a0').textContent=fx(d0.pos)+'° → '+fx(d0.tgt)+'°';$('a1').textContent=fx(d1.pos)+'° → '+fx(d1.tgt)+'°';
@@ -288,14 +309,27 @@ function render(){$('cDot').style.background=ok?'var(--ok)':fails?'var(--bad)':'
  if(p){$('pS').textContent=p.pct+' %'+(p.pct<35?', đất khô':p.pct>=65?', đủ ẩm':'');$('pBar').style.width=p.pct+'%';
   $('pOn').textContent=p.on?'Đang chạy':'Đang tắt';$('pOn').className=p.on?'okt':'';$('pRaw').textContent=p.raw;$('pDo').textContent=p.do<0?'Không nối':p.do?'Khô (1)':'Ướt (0)'}
  if(page==3&&$('adv').style.display!='none')advLive();$('nRec').textContent=REC.length}
+// Ghi nhật ký lúc từng con INA mất / có lại, và gợi ý chỗ kiểm tra
+let inaSt={};
+function inaWatch(i){i.ch.forEach(c=>{const o=inaSt[c.k],v=c.ok?1:0;if(o&&o.a==c.a&&o.v!=v)log(v?'Thông tin':'Cảnh báo',(v?'Có lại INA ':'Mất tín hiệu INA ')+c.n+' (0x'+c.a.toString(16)+')');inaSt[c.k]={a:c.a,v}});
+ const no=i.ch.filter(c=>!c.ok),x=i.lux;
+ msg('inaMsg',!no.length?'':no.length<i.ch.length?'Không đọc được INA: '+no.map(c=>c.n+' (0x'+c.a.toString(16)+')').join(', ')+'. ESP32 đang tự dò lại, kiểm tra dây và địa chỉ của con này.':
+  x&&x.ok?'Mất cả '+no.length+' con INA nhưng SEN0540 vẫn đọc được, nên đường SDA/SCL chưa chết hẳn. Kiểm tra trước dây VCC 3,3V và GND của nhóm INA.':'Mất hết cảm biến I²C. Kiểm tra dây SDA 26, SCL 25, VCC, GND; nếu vẫn mất thì rút từng con để tìm con kéo chết đường dây.','bad')}
 function renderIna(d0){const i=S.i,ac=inaCh('acquy'),pv=inaCh('pin');
  $('kV').textContent=ac?fx(ac.V,2):d0.ina?fx(d0.V,2):'–';$('kPv').textContent=pv?fx(pv.V*pv.mA/1000,2):'–';
  if(!i||!i.ch){$('sIna').textContent=d0.ina?'1 con (firmware cũ)':'Không thấy cảm biến';return}
- const n=i.ch.filter(c=>c.t).length;$('sIna').textContent=n?n+'/'+i.ch.length+' con đang đo':'Không thấy cảm biến';
+ inaWatch(i);const n=i.ch.filter(c=>c.t).length;$('sIna').textContent=n?n+'/'+i.ch.length+' con đang đo':'Không thấy cảm biến';
  $('inaT').innerHTML=i.ch.map(c=>'<tr><td><b>'+c.n+'</b></td><td>0x'+c.a.toString(16).toUpperCase()+'</td><td>'+(c.t?'INA'+c.t:'<span style="color:var(--mut)">không thấy</span>')+'</td>'+
   (c.ok?'<td>'+fx(c.V,2)+'</td><td>'+fx(c.mA,0)+'</td><td>'+fx(c.V*c.mA/1000,2)+'</td>':'<td>–</td><td>–</td><td>–</td>')+'</tr>').join('');
  const h=i.dht;if(h&&h.pin>=0){$('dhtT').textContent=h.ok?fx(h.t,1)+' °C · '+fx(h.h,1)+' % ẩm':'Không đọc được (kiểm tra dây DATA, trở 10k)';
   $('kT').textContent=h.ok?fx(h.t,1):'–';$('kH').textContent=h.ok?'°C · '+fx(h.h,0)+'%':'°C'}else $('dhtT').textContent='Chưa bật trong firmware'}
+const vn=(v,n=0)=>(+v).toLocaleString('vi-VN',{minimumFractionDigits:n,maximumFractionDigits:n});
+function renderLux(){const x=S.i&&S.i.lux,T=(id,t)=>$(id).textContent=t;if(!x){T('luxInfo','ESP32 chưa nạp bản code mới');return}
+ const pv=inaCh('pin');T('luxInfo',x.ok?'Cảm biến SEN0540, số ước tính':'Không thấy cảm biến SEN0540');
+ T('xLx',x.ok?vn(x.lx)+' lux':'–');T('xG',x.ok?vn(x.g)+' W/m²':'–');T('xPr',x.ok&&x.pr>=0?vn(x.pr*100,1)+' %':'–');T('xPra',x.pra>=0?vn(x.pra*100,1)+' %':'–');
+ T('xE',x.s?vn(x.e,2)+' Wh':'–');T('xH',x.s?vn(x.h,1)+' Wh/m²':'–');
+ const w=!x.ok?'Kiểm tra: công tắc trên module ở vị trí I2C, D/T vào GPIO26, C/R vào GPIO25, nguồn 3,3V.':x.sat?'Cảm biến ánh sáng chạm trần đo, bức xạ thật cao hơn số đang hiện.':x.is?'INA tấm pin đã chạm trần đo dòng nên PR bị tính thiếu. Cần INA có shunt nhỏ hơn (R010).':!pv?'Chưa đọc được INA tấm pin nên chưa tính được PR.':'';
+ msg('xMsg',w||(x.pr<0?'Bức xạ dưới 50 W/m² thì không tính PR.':'Đã tính '+Math.floor(x.s/3600)+' giờ '+Math.floor(x.s%3600/60)+' phút. Ắc quy gần đầy thì bộ sạc giảm công suất, PR tụt dù hệ thống không lỗi.'),w?'bad':'')}
 // ---------- biểu đồ SVG ----------
 function chart(svg,series,unit){const W=svg.clientWidth||600,Hh=svg.clientHeight||200,L=40,R=64,T=10,B=22;let lo=Infinity,hi=-Infinity,t0=Infinity,t1=-Infinity;
  series.forEach(s=>s.d.forEach(([t,v])=>{if(v==null)return;lo=Math.min(lo,v);hi=Math.max(hi,v);t0=Math.min(t0,t);t1=Math.max(t1,t)}));
@@ -310,11 +344,11 @@ function chart(svg,series,unit){const W=svg.clientWidth||600,Hh=svg.clientHeight
   let y=+pts[pts.length-1].split(',')[1]+4;ly.forEach(o=>{if(Math.abs(o-y)<13)y=o+13});ly.push(y);h+=`<text x="${W-R+6}" y="${y}" font-size="11" fill="${s.c}">${s.n}</text>`});
  svg.innerHTML=h}
 function drawAll(){const AC='#E6335F',BL='#3F4CC4';
- if(page==0)chart($('chP'),[{d:H.Pv,c:BL,n:'Tấm pin',fill:1},{d:H.P,c:AC,n:'Động cơ'}]);
+ if(page==0)chart($('chP'),[{d:H.Pv,c:BL,n:'Tấm pin',fill:1},{d:H.P,c:AC,n:'Tải'}]);
  if(page==1){chart($('chA0'),[{d:H.a0,c:AC,n:'Thực'},{d:H.t0,c:BL,n:'Đích',dash:1}]);chart($('chA1'),[{d:H.a1,c:AC,n:'Thực'},{d:H.t1,c:BL,n:'Đích',dash:1}]);
-  chart($('chL'),[{d:H.l0,c:AC,n:'Trục 1'},{d:H.l1,c:BL,n:'Trục 2'}]);chart($('chS'),[{d:H.s,c:BL,n:'Độ ẩm',fill:1}])}}
+  chart($('chL'),[{d:H.l0,c:AC,n:'Trục 1'},{d:H.l1,c:BL,n:'Trục 2'}]);chart($('chS'),[{d:H.s,c:BL,n:'Độ ẩm',fill:1}]);chart($('chG'),[{d:H.G,c:AC,n:'Bức xạ',fill:1}]);chart($('chR'),[{d:H.R,c:BL,n:'PR'}])}}
 window.addEventListener('resize',drawAll);
-window.csv=()=>{const rows=[['Thoi gian','Ap (V)','Dong (mA)','Cong suat (W)','Truc 1','Dich 1','Truc 2','Dich 2','Do am (%)','Bom','Pin (V)','Pin (mA)','Pin (W)','Nhiet do (C)','Do am KK (%)']].concat(REC);
+window.csv=()=>{const rows=[['Thoi gian','Tai (V)','Tai (mA)','Tai (W)','Truc 1','Dich 1','Truc 2','Dich 2','Do am (%)','Bom','Pin (V)','Pin (mA)','Pin (W)','Nhiet do (C)','Do am KK (%)','Lux','Buc xa (W/m2)','PR (%)','Ac quy (V)','Ac quy (mA)','Ac quy (W)']].concat(REC);
  const b=new Blob(['﻿'+rows.map(r=>r.join(',')).join('\n')],{type:'text/csv'}),a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='solargreen_'+Date.now()+'.csv';a.click()};
 // ---------- nâng cao ----------
 const PF=[['kp','Kp','PWM/°',6],['ki','Ki','PWM/(°·s)',6],['kd','Kd','PWM/(°/s)',7],['vmax','Vận tốc tối đa','°/s',1],['amax','Gia tốc tối đa','°/s²',1],['hold','Vùng giữ','°, 0 – 10',2],
@@ -356,18 +390,26 @@ window.tune=async()=>{if(!confirm('Trục '+(AM+1)+' sẽ tự chạy qua lại 
 // Gán INA: mỗi hàng là 1 con INA (theo địa chỉ), S.i.ch xếp theo dòng đo nên phải sắp lại theo địa chỉ
 const JP={64:'không hàn',65:'hàn A0',68:'hàn A1',69:'hàn A0 + A1'},hx=a=>'0x'+a.toString(16).toUpperCase();
 let mapBusy=false,mapSig='';
-function drawMap(){const i=S.i;if(!i||!i.ch||mapBusy)return;const c=i.ch.slice().sort((a,b)=>a.a-b.a),sig=c.map(x=>x.a+':'+x.t).join();
- if(sig!=mapSig){mapSig=sig;$('mapT').innerHTML=c.map(x=>'<tr><td><b>'+hx(x.a)+'</b> <span style="color:var(--mut)">'+(JP[x.a]||'')+'</span></td><td><select class="f" style="min-width:105px" aria-label="Dòng đo của INA '+hx(x.a)+'" data-a="'+x.a+'">'+i.ch.map(y=>'<option value="'+y.k+'">'+y.n+'</option>').join('')+'</select></td><td></td><td></td><td>'+(x.t?'INA'+x.t:'<span style="color:var(--mut)">không thấy</span>')+'</td></tr>').join('');
-  $('mapT').querySelectorAll('select').forEach(e=>e.onchange=()=>mapSet('a='+e.dataset.a+'&k='+e.value))}
- c.forEach((x,n)=>{const w=$('mapT').rows[n].cells,e=w[1].firstChild;w[2].textContent=x.ok?fx(x.mA,0):'–';w[3].textContent=x.ok?fx(x.V,2):'–';if(document.activeElement!==e)e.value=x.k});
+function drawMap(){const i=S.i;if(!i||!i.ch||mapBusy)return;const c=i.ch.concat(i.sp||[]).sort((a,b)=>a.a-b.a),sig=c.map(x=>x.a+':'+x.t+(x.k?'':'-')).join();
+ if(sig!=mapSig){mapSig=sig;$('mapT').innerHTML=c.map(x=>'<tr><td><b>'+hx(x.a)+'</b> <span style="color:var(--mut)">'+(JP[x.a]||'')+'</span></td><td><select class="f" style="min-width:105px" aria-label="Dòng đo của INA '+hx(x.a)+'" data-a="'+x.a+'">'+(x.k?'':'<option value="">Chưa dùng</option>')+i.ch.map(y=>'<option value="'+y.k+'">'+y.n+'</option>').join('')+'</select></td><td></td><td></td><td>'+(x.t?'INA'+x.t:'<span style="color:var(--mut)">không thấy</span>')+'</td></tr>').join('');
+  $('mapT').querySelectorAll('select').forEach(e=>e.onchange=()=>e.value&&mapSet('a='+e.dataset.a+'&k='+e.value))}
+ c.forEach((x,n)=>{const w=$('mapT').rows[n].cells,e=w[1].firstChild;w[2].textContent=x.ok?fx(x.mA,0):'–';w[3].textContent=x.ok?fx(x.V,2):'–';if(document.activeElement!==e)e.value=x.k||''});
  $('mapPump').textContent=S.p?S.p.on?'đang chạy':'đang tắt':'–'}
 async function mapSet(q){mapBusy=true;let t,c='bad';try{const r=await get('/inaset?'+q);
   if(!r.ok)t=r.err||'Không đổi được';else{S.i=await get('/ina');S.it=Date.now();c=r.sv?'ok':'bad';
    t='Hiện tại: '+S.i.ch.map(x=>x.n+' = '+hx(x.a)).join(', ')+(r.sv?'. Đã lưu lúc '+now():'. Lưu vào bộ nhớ lỗi, tắt nguồn sẽ mất');log('Thông tin','Gán lại INA: '+S.i.ch.map(x=>x.n+' = '+hx(x.a)).join(', '))}}
  catch(e){t='Không gửi được. Kiểm tra kết nối, và ESP32 đã nạp bản code mới chưa.'}
  mapBusy=false;if(document.activeElement)document.activeElement.blur();msg('mapMsg',t,c);render()}
-window.mapDef=()=>{if(confirm('Đưa cách gán 4 con INA về mặc định trong config.h?'))mapSet('reset=1')};
-function advLive(){drawMap();const st=S.d[AM];if(!st)return;const L=st.lim;
+window.mapDef=()=>{if(confirm('Đưa cách gán 3 con INA về mặc định trong config.h?'))mapSet('reset=1')};
+function showLux(k,wp){$('x_k').value=nf(k,2);$('x_wp').value=nf(wp,1)}
+async function luxSend(q,t){try{const r=await get('/luxset?'+q);if(!r.ok){msg('luxMsg',r.err||'Không đổi được','bad');return}
+  showLux(r.k,r.wp);msg('luxMsg',r.sv?t+' lúc '+now():'Đã áp dụng nhưng lưu vào bộ nhớ lỗi',r.sv?'ok':'bad');S.it=0;log('Thông tin',t+' (bức xạ / PR)')}
+ catch(e){msg('luxMsg','Không gửi được. Kiểm tra kết nối, và ESP32 đã nạp bản code mới chưa.','bad')}}
+window.luxSave=()=>{const k=num('x_k'),w=num('x_wp');if(k==null||w==null){msg('luxMsg','Số nhập chưa hợp lệ','bad');return}luxSend('k='+k+'&wp='+w,'Đã lưu')};
+window.luxCal=()=>{const g=num('x_ref');if(g==null){msg('luxMsg','Nhập số W/m² của máy đo','bad');return}luxSend('gref='+g,'Đã hiệu chuẩn và lưu hệ số mới')};
+window.luxRst=()=>luxSend('reset=1','Đã tính PR lại từ 0');
+function advLive(){drawMap();const X=S.i&&S.i.lux;$('luxNow').textContent=X?X.ok?vn(X.lx)+' lux, '+vn(X.g)+' W/m²':'Không thấy cảm biến':'';
+ if(X&&!$('x_k').value&&document.activeElement!==$('x_k')&&document.activeElement!==$('x_wp'))showLux(X.k,X.wp);const st=S.d[AM];if(!st)return;const L=st.lim;
  $('lLv').textContent=L.pin<0?'–':L.lv?'HIGH':'LOW';$('lHit').textContent=L.hit?'Đang chạm'+(L.dir?(L.dir>0?' (khoá chiều +)':' (khoá chiều −)'):''):'Không';$('lHit').className=L.hit?'wt':'';
  $('lHome').textContent=L.hs?'Đang chạy…':L.homed?'Rồi':'Chưa';$('lSpan').textContent=L.sv?fx(L.span)+'°':'Chưa đo';
  $('tuneBar').style.width=(st.state==2?st.prog:0)+'%';$('tunePct').textContent=(st.state==2?st.prog:0)+'%';

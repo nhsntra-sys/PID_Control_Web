@@ -58,20 +58,39 @@
 // ---------------- CẢM BIẾN DÒNG INA (I2C, nhiều con chung 1 bus) ----------------
 // Các con INA219 / INA226 đấu SONG SONG vào cùng 2 chân SDA 26 / SCL 25. Mỗi con 1 địa chỉ, đặt bằng cầu hàn:
 //   không hàn = 0x40 · A0 -> VCC = 0x41 · A1 -> VCC = 0x44 · A0 + A1 -> VCC = 0x45
-// Firmware tự nhận ra chip ở mỗi địa chỉ là INA219 hay INA226. Con nào chưa gắn thì tự bỏ qua.
-// Kênh ĐẦU TIÊN là INA động cơ: đọc nhanh ~1 kHz cho biểu đồ dòng / chạy tay. Các kênh còn lại đọc 5 lần/giây.
-// Mỗi dòng: { địa chỉ, tên hiện trên web, khoá ngắn (Serial/Teleplot, web), điện trở shunt Ω }
-// Con nào đo dòng nào còn đổi được trên web: Nâng cao -> "Gán cảm biến INA" (lưu trong ESP32, tắt nguồn không mất).
-// Bảng dưới chỉ là gán MẶC ĐỊNH: đã đổi trên web thì bản trên web thắng, bấm "Về mặc định" ở thẻ đó để quay lại bảng này.
-// Điện trở shunt (đi theo con INA ở địa chỉ đó): đọc chữ in trên điện trở to trên module: R100 = 0.1 · R050 = 0.05 · R010 = 0.01 · R002 = 0.002
+// Firmware tự nhận ra chip ở mỗi địa chỉ là INA219 hay INA226. Con nào chưa gắn thì bỏ qua và dò lại mỗi 2 giây:
+// cắm lại dây, hoặc mất nguồn rồi có lại, thì web tự hiện lại, không cần khởi động lại ESP32.
 #define INA_SDA_PIN 26
 #define INA_SCL_PIN 25
-#define INA_LIST { \
-  {0x40, "Động cơ", "dongco", 0.1f},  /* không hàn  : đo +12V -> L298N (2 động cơ) */ \
-  {0x41, "Tấm pin", "pin",    0.1f},  /* A0 -> VCC  : đo tấm pin -> bộ sạc          */ \
-  {0x44, "Ắc quy",  "acquy",  0.1f},  /* A1 -> VCC  : chưa gắn thì bỏ qua           */ \
-  {0x45, "Bơm",     "bom",    0.1f},  /* A0+A1->VCC : chưa gắn thì bỏ qua           */ \
+#define I2C_HZ 100000         // tốc độ bus I2C. 100 kHz chịu dây dài tốt hơn 400 kHz (đến 01/01/2027 là 400000)
+#define INA_RESCAN_MS 2000    // chu kỳ dò lại con INA bị mất
+
+// Các địa chỉ được dò: { địa chỉ, điện trở shunt Ω }. Để đủ 4 địa chỉ dù chỉ gắn 3 con, con nào có thật thì web hiện ra để chọn.
+// Shunt: đọc chữ in trên điện trở to trên module: R100 = 0.1 · R050 = 0.05 · R010 = 0.01 · R002 = 0.002
+#define INA_DEVICES { \
+  {0x40, 0.1f},   /* không hàn  */ \
+  {0x41, 0.1f},   /* A0 -> VCC  */ \
+  {0x44, 0.1f},   /* A1 -> VCC  */ \
+  {0x45, 0.1f},   /* A0+A1->VCC */ \
 }
+// 3 dòng cần đo: { địa chỉ con INA mặc định, tên hiện trên web, khoá ngắn (Serial/Teleplot, web) }
+// Dòng ĐẦU TIÊN (tải) được đọc nhanh cho biểu đồ dòng / chạy tay, các dòng còn lại đọc 5 lần/giây.
+// Đổi con nào đo dòng nào: web, Nâng cao -> "Gán cảm biến INA" (lưu trong ESP32, bản trên web thắng bảng này; "Về mặc định" để quay lại).
+#define INA_CHANNELS { \
+  {0x40, "Tải",     "tai"},    /* ắc quy -> L298N (2 động cơ) + bơm */ \
+  {0x41, "Tấm pin", "pin"},    /* tấm pin -> bộ sạc                 */ \
+  {0x44, "Ắc quy",  "acquy"},  /* dây dương ắc quy                  */ \
+}
+
+// ---------------- CẢM BIẾN ÁNH SÁNG DFRobot SEN0540 (LTR390) -> bức xạ + PR ước tính ----------------
+// Chung bus với INA: D/T -> SDA 26, C/R -> SCL 25, + -> 3,3V, − -> GND. GẠT CÔNG TẮC TRÊN MODULE SANG I2C TRƯỚC KHI CẮM.
+// Chưa gắn thì tự bỏ qua, cắm vào lúc đang chạy thì vài giây sau tự nhận.
+// Gắn cùng mặt phẳng với tấm pin, không để vật gì che.
+#define LIGHT_ADDR 0x1C
+// 2 số dưới là MẶC ĐỊNH, đổi được trên web: Nâng cao -> "Cảm biến bức xạ và PR" (lưu trong ESP32).
+#define LUX_PER_WM2 120.f       // bức xạ (W/m²) = lux / số này. Số gần đúng cho nắng trời, cần hiệu chuẩn với máy đo
+#define PV_WP 100.f             // công suất danh định tấm pin (Wp)
+#define PR_G_MIN 50.f           // dưới mức bức xạ này (W/m²) thì không tính PR (sáng sớm, chiều tối, trong nhà)
 
 // ---------------- DHT22 nhiệt độ / độ ẩm không khí ----------------
 // DATA -> GPIO2, trở 10k kéo lên 3,3V, VCC 3,3V, GND. Không gắn thì đặt -1.

@@ -94,8 +94,8 @@ box-shadow:0 4px 14px rgba(0,0,0,.15);display:none;white-space:nowrap;font-varia
  <div class="tile"><div class="k">Sai số</div><div class="v" id="vErr">–<small>°</small></div></div>
  <div class="tile"><div class="k">Vận tốc</div><div class="v" id="vVel">–<small>°/s</small></div></div>
  <div class="tile"><div class="k">PWM</div><div class="v" id="vU">–<small>%</small></div></div>
- <div class="tile"><div class="k">Dòng ắc quy</div><div class="v" id="vI">–<small>mA</small></div></div>
- <div class="tile"><div class="k">Áp ắc quy</div><div class="v" id="vV">–<small>V</small></div></div>
+ <div class="tile"><div class="k">Dòng tải</div><div class="v" id="vI">–<small>mA</small></div></div>
+ <div class="tile"><div class="k">Áp tải</div><div class="v" id="vV">–<small>V</small></div></div>
 </div>
 
 <div class="grid">
@@ -123,14 +123,14 @@ box-shadow:0 4px 14px rgba(0,0,0,.15);display:none;white-space:nowrap;font-varia
   <div class="hint">2 công tắc (đầu + cuối) của trục này đấu nối tiếp qua chân NC vào 1 chân GPIO: bình thường chân = LOW, chạm công tắc hoặc đứt dây = HIGH. Chạm khi đang quay → dừng ngay, tự lùi ngược 10°, chiều vừa chạm bị khoá (chạy tay, nhập góc, bám sáng, auto-tune đều không đi tiếp được) tới khi rời công tắc. Test: chưa Bật, bấm tay vào công tắc xem dòng "Mức chân" đổi LOW → HIGH; rồi Bật, dùng nút +1/−1 tiến dần tới công tắc.</div>
  </div>
 
- <div class="card" id="cdMan"><h2>Chạy tay (đo dòng motor)</h2>
+ <div class="card" id="cdMan"><h2>Chạy tay (đo dòng tải)</h2>
   <div class="seg" id="segDir"><button data-v="1" onclick="setDir(1)">Chiều thuận ▶</button><button data-v="-1" onclick="setDir(-1)">◀ Chiều nghịch</button></div>
   <div class="row" style="margin-top:10px;align-items:center"><span style="font-size:12px;color:var(--tx2)">PWM</span><input id="manPw" type="range" min="0" max="100" step="1" value="100" oninput="manPwm()"><span class="manv" id="manPv">100%</span></div>
   <div class="row" style="margin-top:10px"><button class="pri" id="btnMan" onclick="manStart()">Chạy</button><button class="danger" onclick="manStop()">Dừng</button><button onclick="manPk=0;$('manPk').textContent='–'">Xoá đỉnh</button></div>
   <div class="metrics" style="margin-top:10px"><div><div class="k">Dòng hiện tại</div><div class="v" id="manI">–</div></div>
   <div><div class="k">Dòng đỉnh (khởi động)</div><div class="v" id="manPk">–</div></div>
-  <div><div class="k">Áp ắc quy</div><div class="v" id="manV">–</div></div></div>
-  <div class="hint">Motor chạy liên tục tới khi bấm Dừng (đóng trang hoặc mất kết nối thì tự dừng sau 1,5 s). PID và bám sáng của động cơ này bị ngắt khi chạy tay (động cơ kia không bị ảnh hưởng). Trục sẽ quay nhiều vòng, tháo dây vướng trước. Xem biểu đồ Dòng bên phải: đỉnh lúc khởi động và mức ổn định.</div>
+  <div><div class="k">Áp tải</div><div class="v" id="manV">–</div></div></div>
+  <div class="hint">Motor chạy liên tục tới khi bấm Dừng (đóng trang hoặc mất kết nối thì tự dừng sau 1,5 s). PID và bám sáng của động cơ này bị ngắt khi chạy tay (động cơ kia không bị ảnh hưởng). Trục sẽ quay nhiều vòng, tháo dây vướng trước. Dòng đo là dòng tải chung (2 động cơ + bơm), nên tắt bơm và động cơ kia để xem riêng motor này. Xem biểu đồ Dòng bên phải: đỉnh lúc khởi động và mức ổn định.</div>
  </div>
 
  <div class="card" id="cdMet"><h2>Lần di chuyển gần nhất</h2>
@@ -176,7 +176,7 @@ box-shadow:0 4px 14px rgba(0,0,0,.15);display:none;white-space:nowrap;font-varia
 <div class="col">
  <div class="card" id="cdChart">
   <div class="chartbar">
-   <div class="legend"><span><i style="border-color:var(--tgt);border-top-style:dashed"></i>Góc đích</span><span><i style="border-color:var(--ref)"></i>Quỹ đạo tham chiếu</span><span><i style="border-color:var(--pos)"></i>Góc thực (encoder)</span><span><i style="border-color:var(--i)"></i>Dòng ắc quy (đỉnh mỗi 10 ms)</span><span><i style="border-color:var(--vb)"></i>Áp ắc quy (thấp nhất mỗi 10 ms)</span><span style="color:var(--tx3)">Kéo chuột trên biểu đồ để giữ và xem lại · lăn chuột để phóng to/thu nhỏ thời gian</span></div>
+   <div class="legend"><span><i style="border-color:var(--tgt);border-top-style:dashed"></i>Góc đích</span><span><i style="border-color:var(--ref)"></i>Quỹ đạo tham chiếu</span><span><i style="border-color:var(--pos)"></i>Góc thực (encoder)</span><span><i style="border-color:var(--i)"></i>Dòng tải (đỉnh mỗi 10 ms)</span><span><i style="border-color:var(--vb)"></i>Áp tải (thấp nhất mỗi 10 ms)</span><span style="color:var(--tx3)">Kéo chuột trên biểu đồ để giữ và xem lại · lăn chuột để phóng to/thu nhỏ thời gian</span></div>
    <span style="font-size:14px;font-weight:650">Biểu đồ theo thời gian</span><span class="sp"></span><div class="seg" id="segWin" style="width:200px"><button data-v="5" onclick="setWin(5)">5s</button><button data-v="10" onclick="setWin(10)">10s</button><button data-v="30" onclick="setWin(30)">30s</button><button data-v="60" onclick="setWin(60)">60s</button></div>
    <button class="sm" id="btnPause" onclick="togglePause()">Tạm dừng</button><button class="sm" id="btnLive" onclick="goLive()">⏵ Bám hiện tại</button><button class="sm" onclick="clearData()">Xoá</button><button class="sm" onclick="csv()">Tải CSV</button>
   </div>
@@ -348,7 +348,7 @@ function draw(){
    for(let i=a;i<b2;i++){const v=Math.abs(I[i]);if(v>pk)pk=v;if(T[i]>tE-1000){sum+=I[i];n++}}
    chart($('cI'),[{a:I,c:'--i'}],{title:`Dòng (mA) · đỉnh trong khung ${pk.toFixed(0)} mA · TB 1 s cuối khung ${n?(sum/n).toFixed(0):'–'} mA`,fmt:v=>Math.round(v),ticks:3,minSpan:200});
    let vmn=Infinity,vs=0,vn=0;for(let i=a;i<b2;i++){const v=VB[i];if(v==null)continue;if(v<vmn)vmn=v;if(T[i]>tE-1000){vs+=v;vn++}}
-   chart($('cV'),[{a:VB,c:'--vb'}],{title:`Áp ắc quy (V) · thấp nhất trong khung ${isFinite(vmn)?vmn.toFixed(2):'–'} V · TB 1 s cuối khung ${vn?(vs/vn).toFixed(2):'–'} V`,fmt:v=>+v.toFixed(2),ticks:3,minSpan:0.5})}
+   chart($('cV'),[{a:VB,c:'--vb'}],{title:`Áp tải (V) · thấp nhất trong khung ${isFinite(vmn)?vmn.toFixed(2):'–'} V · TB 1 s cuối khung ${vn?(vs/vn).toFixed(2):'–'} V`,fmt:v=>+v.toFixed(2),ticks:3,minSpan:0.5})}
   tip()}
  requestAnimationFrame(draw)}
 function tip(){const t=$('tip');if(hoverT===null||!T.length||!geo){t.style.display='none';return}

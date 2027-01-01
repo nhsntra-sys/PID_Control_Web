@@ -12,7 +12,8 @@
 #include "controller.h"
 #include "tracker.h"
 #include "dht.h"         // DHT22 nhiệt độ / độ ẩm không khí (GPIO2)
-#include "ina.h"         // INA219/INA226 đo dòng: động cơ (0x40), tấm pin (0x41)... xem INA_LIST trong config.h
+#include "ina.h"         // INA219/INA226 đo dòng: tải, tấm pin, ắc quy; xem INA_CHANNELS trong config.h
+#include "light.h"       // cảm biến ánh sáng DFRobot SEN0540 (lux -> bức xạ, PR ước tính)
 #include "wifi_mgr.h"      // WiFi: phát riêng + vào mạng nhà (trang /wifi)
 #include "ota.h"           // nạp code qua WiFi (NAP_CODE.bat trên máy tính)
 #include "webpage.h"       // giao diện trang PID
@@ -26,16 +27,27 @@ static Tracker trk[MOTOR_N];                 // bám sáng LDR: trk[0] lái đ�
 static SemaphoreHandle_t ctrlMutex;
 static WebServer server(80);
 static Preferences prefs;
-static volatile float inaMA = 0, inaV = 0;   // dòng (mA), áp (V) của INA động cơ (kênh 0)
-static volatile float inaChMA[INA_MAX] = {0}, inaChV[INA_MAX] = {0};   // mọi kênh INA (kênh 0 = động cơ)
-static volatile bool inaChOk[INA_MAX] = {false};
+static volatile float inaMA = 0, inaV = 0;   // dòng (mA), áp (V) của INA tải (kênh 0)
+static volatile float inaDMA[INA_DEV_MAX] = {0}, inaDV[INA_DEV_MAX] = {0};   // số đo của từng CON INA (xem ina.h)
+static volatile bool inaDOk[INA_DEV_MAX] = {false};
 static volatile float dhtT = 0, dhtH = 0;     // DHT22: °C, %
 static volatile bool dhtOk = false;
 static volatile uint32_t dhtErr = 0;          // số lần đọc lỗi liên tiếp
 static volatile bool inaOk = false;
+// Cảm biến ánh sáng + PR (tính trong inaTask mỗi giây)
+static volatile bool luxOk = false, luxSat = false;      // có cảm biến; chạm trần đo
+static volatile bool pvSat = false;                      // INA tấm pin từng chạm trần đo -> PR bị tính thiếu
+static volatile float luxV = 0, luxG = 0;                // lux; bức xạ ước tính W/m²
+static volatile float luxK = LUX_PER_WM2, pvWp = PV_WP;  // hệ số lux -> W/m²; Wp tấm pin (đổi trên web, lưu flash)
+static volatile float prNow = -1, prAvg = -1;            // PR tức thời / tích luỹ (0..1), -1 = chưa tính được
+static volatile float pvWh = 0, sunWh = 0;               // điện năng tấm pin (Wh), bức xạ (Wh/m²) cộng dồn
+static volatile uint32_t prSec = 0;                      // đã cộng dồn bao nhiêu giây
+static volatile bool prReset = false;
+static int pvCh = -1;                                    // kênh INA có khoá "pin"
 static uint8_t inaNew[INA_MAX];               // cách gán INA mới do web gửi (inaNew[kênh] = con INA), inaTask nhận khi inaPend = true
 static volatile bool inaPend = false;
-static const char* const INA_KEY = "inamap"; // flash: địa chỉ I2C của con INA đo từng kênh
+static const char* const INA_KEY = "inamap3"; // flash: địa chỉ I2C của con INA đo từng kênh (tải, pin, ắc quy)
+static const char* const INA_KEY_OLD = "inamap";  // bản 4 con trước 01/01/2027: động cơ, pin, ắc quy, bơm
 static float inaPeak = 0;                    // dòng lớn nhất trong 1 chu kỳ ghi biểu đồ (10 ms) -> bắt được đỉnh lúc khởi động
 static float inaVMin = 0;                    // áp thấp nhất trong 1 chu kỳ ghi biểu đồ -> thấy được sụt áp lúc khởi động
 static portMUX_TYPE inaMux = portMUX_INITIALIZER_UNLOCKED;
@@ -148,9 +160,52 @@ static void ldrTask(void*) {
   }
 }
 
-// ------------------------- Đọc INA (core 0): kênh động cơ ~1 kHz, các kênh khác 5 lần/giây -------------------------
+// ------------------------- Cảm biến ánh sáng + PR ước tính, mỗi 1 s -------------------------
+// Bức xạ G = lux / K.  PR tức thời = (P / Wp) / (G / 1000).  PR tích luỹ = (Wh / Wp) / (Wh/m² / 1000).
+// P = công suất tấm pin trung bình trong 1 s vừa rồi, < 0 = không đo được.
+static void lightTick(float P, float dt) {
+  static bool found = false;
+  static uint32_t nextTry = 0, lastCfg = 0;
+  static int bad = 0;
+  static double eWh = 0, hWh = 0, sec = 0;
+  if (prReset) { eWh = hWh = sec = 0; pvSat = false; prReset = false; }
+  const uint32_t now = millis();
+  bool fresh = false;
+  if (!found) {
+    if ((int32_t)(now - nextTry) >= 0) {
+      nextTry = now + 3000;
+      found = lightBegin();                 // lần đọc đầu để sang giây sau cho cảm biến kịp đo
+      bad = 0;
+      lastCfg = now;
+      if (found) Serial.println("SEN0540: đã thấy cảm biến ánh sáng (0x1C)");
+    }
+  } else {
+    float lx; bool sat;
+    if (lightRead(lx, sat)) {
+      bad = 0;
+      luxV = lx; luxG = lx / luxK; luxSat = sat; luxOk = true;
+      fresh = true;
+      if (now - lastCfg > 60000) { lastCfg = now; lightConfig(); }
+    } else if (++bad >= 3) { found = false; luxOk = false; }   // mất 3 lần liền -> dò lại từ đầu
+  }
+  prNow = -1;
+  const float G = luxG;
+  if (fresh && P >= 0 && G >= PR_G_MIN) {
+    prNow = (P / pvWp) / (G / 1000.f);
+    eWh += P * dt / 3600.;
+    hWh += G * dt / 3600.;
+    sec += dt;
+    if (fabsf(inaDMA[inaDevOf(pvCh)]) >= 0.98f * inaFullMA(pvCh)) pvSat = true;
+  }
+  pvWh = eWh; sunWh = hWh; prSec = (uint32_t)sec;
+  prAvg = hWh > 0 ? (float)((eWh / pvWp) / (hWh / 1000.)) : -1.f;
+}
+
+// ------------------------- Đọc INA (core 0): con đo tải đọc liên tục (~500 lần/giây ở I2C 100 kHz), các con khác 5 lần/giây -------------------------
 static void inaTask(void*) {
-  uint32_t lastSlow = 0;
+  uint32_t lastSlow = 0, lastScan = millis(), lastLight = millis();
+  float pvSum = 0;          // cộng công suất tấm pin để lấy trung bình 1 s
+  int pvN = 0;
   for (;;) {
     float mA, v;
     if (inaPend) {            // web vừa đổi con INA nào đo dòng nào: đổi ở đây vì chỉ task này được dùng bus I2C
@@ -164,39 +219,55 @@ static void inaTask(void*) {
       inaOk = false;
       inaMA = 0;
       inaV = 0;
-      for (int c = 0; c < INA_MAX; c++) inaChOk[c] = false;
+      for (int d = 0; d < INA_DEV_MAX; d++) inaDOk[d] = false;
       vTaskDelay(pdMS_TO_TICKS(25));   // INA226 lấy trung bình 16 mẫu ~18 ms/kênh đo: chờ có số mới
       lastSlow = millis() - 200;
       inaPend = false;
     }
-    if (inaFound(0)) {
+    const int d0 = inaDevOf(0), dPv = inaDevOf(pvCh);
+    if (inaDevType(d0)) {
       vTaskDelay(1);
-      if (inaRead(mA, v)) {   // đọc dòng + áp (~0.2 ms)
+      if (inaReadDev(d0, mA, v)) {
         inaOk = true;
         inaMA = mA;
         inaV = v;
-        inaChMA[0] = mA;
-        inaChV[0] = v;
-        inaChOk[0] = true;
+        inaDMA[d0] = mA;
+        inaDV[d0] = v;
+        inaDOk[d0] = true;
         portENTER_CRITICAL(&inaMux);
         if (fabsf(mA) > fabsf(inaPeak)) inaPeak = mA;
         if (inaVMin == 0 || v < inaVMin) inaVMin = v;
         portEXIT_CRITICAL(&inaMux);
       } else {
         inaOk = false;
-        inaChOk[0] = false;
+        inaDOk[d0] = false;
+        inaMA = 0;            // không giữ số cũ trên biểu đồ
+        inaV = 0;
         vTaskDelay(pdMS_TO_TICKS(200));
       }
     } else {
-      vTaskDelay(pdMS_TO_TICKS(20));   // không có INA động cơ -> chỉ đọc các kênh chậm
+      vTaskDelay(pdMS_TO_TICKS(20));   // không có INA tải -> chỉ đọc các con chậm
     }
     if (millis() - lastSlow >= 200) {
       lastSlow = millis();
-      for (int c = 1; c < inaCount(); c++) {
-        if (!inaFound(c)) continue;
-        if (inaReadCh(c, mA, v)) { inaChMA[c] = mA; inaChV[c] = v; inaChOk[c] = true; }
-        else inaChOk[c] = false;
+      for (int d = 0; d < inaDevCount(); d++) {   // đọc cả con chưa dùng để web hiện số, dễ biết nó nằm ở dây nào
+        if (d == d0 || !inaDevType(d)) continue;
+        if (inaReadDev(d, mA, v)) {
+          inaDMA[d] = mA; inaDV[d] = v; inaDOk[d] = true;
+          if (d == dPv) { pvSum += max(0.f, mA * v / 1000.f); pvN++; }
+        } else inaDOk[d] = false;
       }
+    }
+    if (millis() - lastScan >= INA_RESCAN_MS) {   // con bị mất (lỏng dây, mất nguồn) hoặc mới cắm -> tự nhận lại
+      lastScan = millis();
+      if (inaRescan() > 0) { vTaskDelay(pdMS_TO_TICKS(40)); lastSlow = millis() - 200; }   // chờ có số đo đầu tiên
+    }
+    const uint32_t el = millis() - lastLight;
+    if (el >= 1000) {
+      lastLight += el;
+      lightTick(pvN ? pvSum / pvN : -1.f, el * 0.001f);
+      pvSum = 0;
+      pvN = 0;
     }
   }
 }
@@ -578,50 +649,69 @@ static void handleEncCap() {
 
 // ------------------------- Bảng đường dẫn (dùng chung WiFi + USB) -------------------------
 static void handleIna() {
-  // {"ok":..,"mA":..,"V":.. (kênh động cơ, như cũ), "ch":[{"n":tên,"k":khoá,"a":địa chỉ,"t":219/226/0,"ok":..,"mA":..,"V":..},...]}
-  char b[720];
+  // {"ok":..,"mA":..,"V":.. (kênh tải), "ch":[{"n":tên,"k":khoá,"a":địa chỉ,"t":219/226/0,"ok":..,"mA":..,"V":..},...],
+  //  "sp":[con INA có thật nhưng chưa dùng, cùng dạng, không có n và k]}
+  // "lux":{"ok","lx":lux,"g":W/m²,"sat","k":lux trên 1 W/m²,"wp","pr","pra":PR tức thời/tích luỹ (-1 = chưa có),"e":Wh,"h":Wh/m²,"s":giây,"is":INA tấm pin chạm trần}
+  char b[1200];
   int n = snprintf(b, sizeof(b), "{\"ok\":%d,\"mA\":%.1f,\"V\":%.2f,\"ch\":[", inaOk ? 1 : 0, (float)inaMA, (float)inaV);
-  for (int c = 0; c < inaCount() && n < (int)sizeof(b) - 120; c++)
+  uint32_t used = 0;
+  for (int c = 0; c < inaCount() && n < (int)sizeof(b) - 120; c++) {
+    const int d = inaDevOf(c);
+    used |= 1u << d;
     n += snprintf(b + n, sizeof(b) - n, "%s{\"n\":\"%s\",\"k\":\"%s\",\"a\":%d,\"t\":%d,\"ok\":%d,\"mA\":%.1f,\"V\":%.2f}",
-                  c ? "," : "", inaName(c), inaKey(c), inaAddr(c), inaType(c), inaChOk[c] ? 1 : 0, (float)inaChMA[c], (float)inaChV[c]);
-  snprintf(b + n, sizeof(b) - n, "],\"dht\":{\"pin\":%d,\"ok\":%d,\"t\":%.1f,\"h\":%.1f}}",
-           DHT_PIN, dhtOk ? 1 : 0, (float)dhtT, (float)dhtH);
+                  c ? "," : "", inaName(c), inaKey(c), inaDevAddr(d), inaDevType(d), inaDOk[d] ? 1 : 0, (float)inaDMA[d], (float)inaDV[d]);
+  }
+  n += snprintf(b + n, sizeof(b) - n, "],\"sp\":[");
+  bool first = true;
+  for (int d = 0; d < inaDevCount() && n < (int)sizeof(b) - 120; d++) {
+    if ((used & (1u << d)) || !inaDevType(d)) continue;
+    n += snprintf(b + n, sizeof(b) - n, "%s{\"a\":%d,\"t\":%d,\"ok\":%d,\"mA\":%.1f,\"V\":%.2f}", first ? "" : ",",
+                  inaDevAddr(d), inaDevType(d), inaDOk[d] ? 1 : 0, (float)inaDMA[d], (float)inaDV[d]);
+    first = false;
+  }
+  n += snprintf(b + n, sizeof(b) - n, "],\"dht\":{\"pin\":%d,\"ok\":%d,\"t\":%.1f,\"h\":%.1f},",
+                DHT_PIN, dhtOk ? 1 : 0, (float)dhtT, (float)dhtH);
+  snprintf(b + n, sizeof(b) - n, "\"lux\":{\"ok\":%d,\"lx\":%.0f,\"g\":%.1f,\"sat\":%d,\"k\":%.2f,\"wp\":%.1f,\"pr\":%.3f,\"pra\":%.3f,"
+           "\"e\":%.2f,\"h\":%.1f,\"s\":%lu,\"is\":%d}}",
+           luxOk ? 1 : 0, (float)luxV, (float)luxG, luxSat ? 1 : 0, (float)luxK, (float)pvWp, (float)prNow, (float)prAvg,
+           (float)pvWh, (float)sunWh, (unsigned long)prSec, pvSat ? 1 : 0);
   RQ.send(200, "application/json", b);
 }
 // ------------------------- Gán con INA nào đo dòng nào (web: Nâng cao -> Gán cảm biến INA) -------------------------
-// Đọc cách gán đã lưu. Lưu theo địa chỉ I2C nên đổi thứ tự dòng trong INA_LIST cũng không sai con.
+// Đọc cách gán đã lưu (lưu theo địa chỉ I2C). Chưa có bản 3 con thì lấy từ bản 4 con cũ: động cơ -> tải, tấm pin và ắc quy giữ nguyên, bỏ bơm.
 static bool inaLoadMap(uint8_t* map) {
   uint8_t a[INA_MAX];
   const int n = inaCount();
-  if (prefs.getBytesLength(INA_KEY) != (size_t)n) return false;
-  prefs.getBytes(INA_KEY, a, n);
+  if (prefs.getBytesLength(INA_KEY) == (size_t)n) prefs.getBytes(INA_KEY, a, n);
+  else if (n == 3 && prefs.getBytesLength(INA_KEY_OLD) == 4) prefs.getBytes(INA_KEY_OLD, a, 4);
+  else return false;
   uint32_t used = 0;
   for (int c = 0; c < n; c++) {
-    int d = 0;
-    while (d < n && inaDevAddr(d) != a[c]) d++;
-    if (d == n || (used & (1u << d))) return false;   // INA_LIST đã đổi địa chỉ -> dùng mặc định
+    const int d = inaDevByAddr(a[c]);
+    if (d < 0 || (used & (1u << d))) return false;   // config.h đã đổi địa chỉ -> dùng mặc định
     used |= 1u << d;
     map[c] = d;
   }
   return true;
 }
-// /inaset?a=<địa chỉ, vd 65>&k=<khoá dòng, vd bom>  -> con INA ở địa chỉ a đo dòng k. Con đang đo k nhận lại dòng cũ của con a (đổi chỗ).
-// /inaset?reset=1 -> về mặc định theo INA_LIST. Lưu flash ngay. Trả {"ok":1,"sv":0|1}
+// /inaset?a=<địa chỉ, vd 65>&k=<khoá dòng: tai|pin|acquy>  -> con INA ở địa chỉ a đo dòng k.
+//   Con a đang đo dòng khác thì 2 con đổi chỗ; con a chưa dùng thì con cũ của k thành chưa dùng.
+// /inaset?reset=1 -> về mặc định theo INA_CHANNELS. Lưu flash ngay. Trả {"ok":1,"sv":0|1}
 static void handleInaSet() {
   const int n = inaCount();
-  uint8_t map[INA_MAX];
-  for (int c = 0; c < INA_MAX; c++) map[c] = c;
+  uint8_t map[INA_MAX] = {0};
+  for (int c = 0; c < n; c++) map[c] = RQ.hasArg("reset") ? inaDefDev(c) : inaDevOf(c);
   if (!RQ.hasArg("reset")) {
-    for (int c = 0; c < n; c++) map[c] = inaDevOf(c);
-    const int a = RQ.arg("a").toInt();
+    const int d = inaDevByAddr(RQ.arg("a").toInt());
     const String k = RQ.arg("k");
     int to = -1, from = -1;
     for (int c = 0; c < n; c++) {
       if (k == inaKey(c)) to = c;
-      if (inaAddr(c) == a) from = c;
+      if (map[c] == d) from = c;
     }
-    if (to < 0 || from < 0) { RQ.send(200, "application/json", "{\"ok\":0,\"err\":\"Sai địa chỉ INA hoặc tên dòng đo\"}"); return; }
-    const uint8_t t = map[to]; map[to] = map[from]; map[from] = t;
+    if (to < 0 || d < 0) { RQ.send(200, "application/json", "{\"ok\":0,\"err\":\"Sai địa chỉ INA hoặc tên dòng đo\"}"); return; }
+    if (from >= 0) map[from] = map[to];
+    map[to] = d;
   }
   uint8_t addr[INA_MAX];
   for (int c = 0; c < n; c++) addr[c] = inaDevAddr(map[c]);
@@ -634,6 +724,42 @@ static void handleInaSet() {
   if (inaPend) { RQ.send(200, "application/json", "{\"ok\":0,\"err\":\"ESP32 chưa đổi kịp, thử lại\"}"); return; }
   char b[40];
   snprintf(b, sizeof(b), "{\"ok\":1,\"sv\":%d}", sv ? 1 : 0);
+  RQ.send(200, "application/json", b);
+}
+// ------------------------- Cài đặt bức xạ + PR (web: Nâng cao -> Cảm biến bức xạ và PR) -------------------------
+// /luxset?k=120&wp=100   đổi hệ số lux trên 1 W/m² và Wp tấm pin
+// /luxset?gref=850       máy đo chuẩn đang chỉ 850 W/m² -> tự tính lại hệ số từ lux hiện tại
+// /luxset?reset=1        tính PR tích luỹ lại từ 0.   Đổi k hoặc wp cũng tính lại từ 0. Lưu flash ngay.
+static void handleLuxSet() {
+  float k = luxK, wp = pvWp;
+  const char* err = nullptr;
+  if (RQ.hasArg("k")) k = RQ.arg("k").toFloat();
+  if (RQ.hasArg("wp")) wp = RQ.arg("wp").toFloat();
+  if (RQ.hasArg("gref")) {
+    const float g = RQ.arg("gref").toFloat();
+    if (!luxOk) err = "Chưa thấy cảm biến SEN0540";
+    else if (luxSat) err = "Cảm biến đang chạm trần đo, không hiệu chuẩn được";
+    else if (!(g >= 100.f && g <= 1500.f)) err = "Số của máy đo phải từ 100 đến 1500 W/m²";
+    else {
+      k = luxV / g;
+      if (!(k >= 20.f && k <= 500.f)) err = "Số máy đo lệch quá xa so với lux đang đo, kiểm tra lại cảm biến";
+    }
+  }
+  if (!err && !(k >= 20.f && k <= 500.f)) err = "Hệ số phải từ 20 đến 500";
+  if (!err && !(wp >= 1.f && wp <= 2000.f)) err = "Công suất tấm pin phải từ 1 đến 2000 Wp";
+  char b[200];
+  if (err) snprintf(b, sizeof(b), "{\"ok\":0,\"err\":\"%s\"}", err);
+  else {
+    const bool chg = k != luxK || wp != pvWp;
+    bool sv = true;
+    if (chg) {
+      luxK = k;
+      pvWp = wp;
+      sv = prefs.putFloat("luxk", k) == sizeof(float) && prefs.putFloat("pvwp", wp) == sizeof(float);
+    }
+    if (chg || RQ.hasArg("reset")) prReset = true;
+    snprintf(b, sizeof(b), "{\"ok\":1,\"sv\":%d,\"k\":%.2f,\"wp\":%.1f}", sv ? 1 : 0, k, wp);
+  }
   RQ.send(200, "application/json", b);
 }
 // ------------------------- Tưới cây: relay bơm + cảm biến độ ẩm (điều khiển tay) -------------------------
@@ -722,6 +848,7 @@ static const Route ROUTES[] = {
   {"/pumpcmd", handlePumpCmd},
   {"/ina", handleIna},
   {"/inaset", handleInaSet},
+  {"/luxset", handleLuxSet},
   {"/data", handleData},
   {"/params", sendParams},
   {"/cmd", handleCmd},
@@ -899,11 +1026,17 @@ void setup() {
   int nIna = inaBegin();
   uint8_t inaMap[INA_MAX];
   if (inaLoadMap(inaMap)) inaAssign(inaMap);   // cách gán đã đổi trên web
-  for (int c = 0; c < inaCount(); c++)
-    Serial.printf("INA %s (0x%02X): %s\n", inaName(c), inaAddr(c),
-                  inaType(c) == 226 ? "INA226 OK" : inaType(c) == 219 ? "INA219 OK" : "không thấy");
+  for (int c = 0; c < inaCount(); c++) {
+    const int t = inaDevType(inaDevOf(c));
+    Serial.printf("INA %s (0x%02X): %s\n", inaName(c), inaDevAddr(inaDevOf(c)),
+                  t == 226 ? "INA226 OK" : t == 219 ? "INA219 OK" : "không thấy (vẫn dò lại mỗi 2 giây)");
+  }
   if (nIna == 0) Serial.println("INA: KHÔNG thấy con nào trên I2C -> kiểm tra dây SDA 26 / SCL 25, VCC, GND, cầu hàn địa chỉ");
-  xTaskCreatePinnedToCore(inaTask, "ina", 3072, nullptr, 1, nullptr, 0);
+  for (int c = 0; c < inaCount(); c++) if (!strcmp(inaKey(c), "pin")) pvCh = c;
+  const float k0 = prefs.getFloat("luxk", LUX_PER_WM2), w0 = prefs.getFloat("pvwp", PV_WP);
+  if (k0 >= 20.f && k0 <= 500.f) luxK = k0;
+  if (w0 >= 1.f && w0 <= 2000.f) pvWp = w0;
+  xTaskCreatePinnedToCore(inaTask, "ina", 4096, nullptr, 1, nullptr, 0);
 
   if (DHT_PIN >= 0) {
     dhtBegin(DHT_PIN);
@@ -955,9 +1088,12 @@ void loop() {
     Serial.printf(">target:%.2f\n>pos:%.2f\n>ldrDiff:%.0f\n", st[0].target, st[0].pos, ts[0].diff);
     Serial.printf(">target2:%.2f\n>pos2:%.2f\n>ldrDiff2:%.0f\n", st[1].target, st[1].pos, ts[1].diff);
     if (inaOk) Serial.printf(">dong_mA:%.1f\n>ap_V:%.2f\n", (float)inaMA, (float)inaV);
-    for (int c = 1; c < inaCount(); c++)
-      if (inaChOk[c]) Serial.printf(">%s_mA:%.1f\n>%s_V:%.2f\n", inaKey(c), (float)inaChMA[c], inaKey(c), (float)inaChV[c]);
+    for (int c = 1; c < inaCount(); c++) {
+      const int d = inaDevOf(c);
+      if (inaDOk[d]) Serial.printf(">%s_mA:%.1f\n>%s_V:%.2f\n", inaKey(c), (float)inaDMA[d], inaKey(c), (float)inaDV[d]);
+    }
     if (dhtOk) Serial.printf(">nhiet_do_C:%.1f\n>do_am_kk:%.1f\n", (float)dhtT, (float)dhtH);
+    if (luxOk) Serial.printf(">lux:%.0f\n>buc_xa_Wm2:%.0f\n", (float)luxV, (float)luxG);
   }
   delay(1);
 }

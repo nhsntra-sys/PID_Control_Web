@@ -1,22 +1,24 @@
 #pragma once
 #include <stdint.h>
-// ---- Cảm biến dòng INA219 / INA226 (I2C), nhiều con chung bus SDA/SCL, khai báo trong INA_LIST (config.h) ----
-// Kênh = DÒNG CẦN ĐO, theo thứ tự trong INA_LIST: kênh 0 = động cơ, rồi tấm pin, ắc quy, bơm.
-// Con INA nào (địa chỉ nào) phục vụ kênh nào thì đổi được lúc đang chạy bằng inaAssign() (web: Nâng cao -> Gán cảm biến INA).
-// Chỉ gọi các hàm đọc từ 1 task (inaTask) để không tranh bus I2C.
-#define INA_MAX 4
-int  inaBegin();                                   // dò mọi địa chỉ trong INA_LIST, trả về số con tìm thấy
-int  inaCount();                                   // số kênh khai báo trong INA_LIST
-bool inaFound(int ch);                             // kênh này có cảm biến không
-int  inaType(int ch);                              // 219, 226 hoặc 0 (không thấy)
-uint8_t inaAddr(int ch);
+// ---- Cảm biến dòng INA219 / INA226 (I2C), nhiều con chung bus SDA/SCL, khai báo trong config.h ----
+// KÊNH (ch) = dòng cần đo, theo thứ tự INA_CHANNELS: kênh 0 = tải (đọc nhanh), rồi tấm pin, ắc quy.
+// CON (d)   = module INA thật, theo thứ tự INA_DEVICES (mỗi con 1 địa chỉ). Có thể nhiều con hơn số kênh: con thừa là "chưa dùng".
+// Con nào đo kênh nào đổi được lúc đang chạy bằng inaAssign() (web: Nâng cao -> Gán cảm biến INA).
+// Các hàm có dùng I2C chỉ gọi trong inaTask (hoặc setup, trước khi tạo task) để không tranh bus.
+#define INA_MAX 4       // số kênh tối đa
+#define INA_DEV_MAX 4   // số con tối đa
+int  inaBegin();                                   // mở bus + dò mọi địa chỉ, trả về số con tìm thấy
+int  inaRescan();                                  // dò lại các con đang mất / chưa thấy, trả về số con vừa thấy thêm
+void inaAssign(const uint8_t* devOfCh);            // đổi con INA cho từng kênh
+bool inaReadDev(int d, float& mA, float& volt);    // dòng (mA) + áp bus (V); lỗi nhiều lần liền thì coi như mất con đó
+
+int  inaCount();                                   // số kênh
 const char* inaName(int ch);                       // tên hiện trên web, vd "Tấm pin"
 const char* inaKey(int ch);                        // khoá ngắn, vd "pin"
-uint8_t inaDevAddr(int d);                         // địa chỉ của con thứ d trong INA_LIST
-int  inaDevOf(int ch);                             // kênh ch đang dùng con thứ mấy
-void inaAssign(const uint8_t* devOfCh);            // đổi con INA cho từng kênh (có ghi I2C -> chỉ gọi trong inaTask hoặc setup)
-bool inaReadCh(int ch, float& mA, float& volt);    // dòng (mA) + áp bus (V); false nếu đọc lỗi
-bool inaReadCurrentCh(int ch, float& mA);          // chỉ đọc dòng (nhanh)
-// Tên cũ = kênh 0 (động cơ)
-inline bool inaRead(float& mA, float& volt) { return inaReadCh(0, mA, volt); }
-inline bool inaReadCurrent(float& mA) { return inaReadCurrentCh(0, mA); }
+int  inaDevOf(int ch);                             // kênh ch đang dùng con thứ mấy (-1 nếu sai kênh)
+int  inaDefDev(int ch);                            // con mặc định của kênh ch theo config.h
+int  inaDevCount();                                // số con khai báo
+int  inaDevByAddr(int addr);                       // địa chỉ -> con thứ mấy, -1 nếu không khai báo
+uint8_t inaDevAddr(int d);
+int  inaDevType(int d);                            // 219, 226 hoặc 0 (không thấy)
+float inaFullMA(int ch);                           // dòng lớn nhất con INA của kênh này đo được (mA), theo chip + shunt

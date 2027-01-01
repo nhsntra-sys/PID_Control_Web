@@ -192,3 +192,26 @@ Backup: `_backup/2026-12-29_truoc_gan_INA/`.
 - `INA_LIST` trong `config.h` giờ là cách gán mặc định; đã đổi trên web thì bản lưu trong ESP32 thắng. Shunt đi theo con INA (địa chỉ), không theo tên dòng.
 - Con được gán "Động cơ" tự chuyển sang đọc nhanh ~1 kHz cho biểu đồ dòng / chạy tay. Đổi cấu hình I2C chỉ làm trong `inaTask`.
 - Đã biên dịch + link đủ bằng bộ biên dịch ESP32 (Arduino 2.0.17), thử giao diện với ESP32 giả lập. Chưa chạy trên board thật.
+
+## 01/01/2027 — Cảm biến nắng DFRobot SEN0540 (LTR390): lux, W/m², PR ước tính
+Yêu cầu: "cập nhật code và các sơ đồ sau khi anh gắn con cảm biến df vào".
+Backup: `_backup/2027-01-01_truoc_cam_bien_nang/`.
+- Mới `light.h/.cpp`: đọc SEN0540 ở 0x1C, chung bus I2C với INA (SDA 26 / SCL 25), khuếch đại x1, 18 bit -> tới ~157.000 lux. Module có vi điều khiển riêng
+  nên bảng thanh ghi lấy theo thư viện DFRobot_LTR390UV, không phải chip LTR390 trần. Lúc nói chuyện với module thì bus tạm về 100 kHz.
+- `inaTask` gọi `lightTick()` mỗi 1 s: G = lux / hệ số, PR tức thời + tích luỹ (chỉ khi G >= 50 W/m² và INA tấm pin đọc được). Không thấy cảm biến thì 3 s dò lại một lần.
+- `/ina` trả thêm `lux:{ok,lx,g,sat,k,wp,pr,pra,e,h,s,is}`. API mới `/luxset?k=&wp=`, `/luxset?gref=<W/m² máy đo>`, `/luxset?reset=1`. Flash: `luxk`, `pvwp`.
+- `config.h`: `I2C_HZ`, `LIGHT_ADDR`, `LUX_PER_WM2 120`, `PV_WP 100`, `PR_G_MIN 50`. Shunt INA giữ nguyên.
+- Web: thẻ "Bức xạ và hiệu suất (PR)", 2 biểu đồ mới, 3 cột CSV mới, thẻ cài đặt trong Nâng cao. `webpage_app.h` sửa trực tiếp, không sinh lại từ app_tpl.html.
+- Sơ đồ mới trong `docs/` (5 hình, png + html), sửa luôn địa chỉ INA và mức kích relay đã cũ.
+- Đã biên dịch + link đủ (Arduino 2.0.17, khoảng 1,13 MB / 1,31 MB), thử phần đọc cảm biến với module giả lập và web với ESP32 giả lập. Chưa chạy trên board thật.
+
+## 01/01/2027 — Còn 3 INA: tải, tấm pin, ắc quy; tự dò lại INA bị mất
+Yêu cầu: "bây giờ hệ chỉ có acquy - tấm pin và tải thôi, 3 con INA thôi". Cùng ngày: đưa tấm pin ra nắng thì các INA mất tín hiệu cùng lúc, SEN0540 vẫn chạy (chưa rõ nguyên nhân).
+Backup: `_backup/2027-01-01_truoc_3_INA/`.
+- `config.h`: `INA_LIST` tách thành `INA_DEVICES` (4 địa chỉ được dò + shunt, vẫn 0,1 Ω) và `INA_CHANNELS` (tải 0x40, tấm pin 0x41, ắc quy 0x44).
+  "Tải" = dòng chung của 2 động cơ + bơm, thay cho 2 kênh động cơ và bơm. Điều khiển động cơ và bơm không đổi.
+- Cách gán đã lưu kiểu 4 con (`inamap`) tự chuyển: con động cơ -> tải, tấm pin và ắc quy giữ nguyên. Bản mới lưu ở khoá `inamap3`.
+- Trước đây INA chỉ được dò 1 lần lúc khởi động. Giờ đọc lỗi 5 lần liền thì coi là mất và dò lại mỗi 2 s (`INA_RESCAN_MS`), cắm lại là tự hiện.
+- `I2C_HZ` 400000 -> 100000 (SEN0540 vốn chạy 100 kHz và không bị mất). Con đo tải đọc khoảng 500 lần/giây thay vì ~1000.
+- `/ina` thêm `sp` (con INA có thật nhưng chưa dùng). `/inaset` dùng khoá `tai|pin|acquy`. Serial: `>dong_mA`, `>ap_V` giờ là của tải.
+- Web: "Công suất tải", báo con INA nào mất và gợi ý chỗ kiểm tra, ghi nhật ký lúc mất / có lại, CSV thêm 3 cột ắc quy ở cuối.

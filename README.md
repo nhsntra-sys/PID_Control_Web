@@ -22,7 +22,8 @@ Phần cứng và chân nối giữ nguyên như project `PID_Control` cũ.
 | GPIO 32 | LDR 3 — trục động cơ 1 (cặp với LDR 1) |
 | GPIO 35 | LDR 2 — trục động cơ 2 |
 | GPIO 33 | LDR 4 — trục động cơ 2 (cặp với LDR 2) |
-| GPIO 26 / 25 | SDA / SCL của 4 INA219/INA226 (0x40, 0x41, 0x44, 0x45). Con nào đo dòng nào: web → Nâng cao → **Gán cảm biến INA** |
+| GPIO 26 / 25 | SDA / SCL của 3 INA219/INA226: tải, tấm pin, ắc quy (mặc định 0x40, 0x41, 0x44; 0x45 cũng nhận). Con nào đo dòng nào: web → Nâng cao → **Gán cảm biến INA** |
+| GPIO 26 / 25 (chung bus) | Cảm biến nắng DFRobot SEN0540 (0x1C): D/T → 26, C/R → 25, + → 3,3V, − → GND. **Gạt công tắc trên module sang I2C trước khi cắm** |
 | GND | GND L298N + GND encoder (**bắt buộc chung mass**) |
 
 Bám sáng 2 trục: động cơ 1 so LDR 1 với LDR 3, động cơ 2 so LDR 2 với LDR 4 (đổi cặp được trên trang /ldr).
@@ -155,6 +156,14 @@ Mở bằng nút **Bám sáng (LDR) →** ở góc trên trang PID, hoặc nút 
 - Bám sáng tự tắt khi bấm Ngắt motor, chạy Auto-tune / dò xung, hoặc motor báo lỗi.
 - Biểu đồ 30 s / 2 phút / 10 phút: giá trị LDR, A − B kèm ngưỡng, góc motor. Có Tải CSV.
 
+## 7b. Bức xạ và PR ước tính (SEN0540)
+
+- Giao diện chính → thẻ **Bức xạ và hiệu suất (PR)**: lux, W/m², PR tức thời, PR tích luỹ, Wh tấm pin, Wh/m². Trang Biểu đồ và file CSV cũng có.
+- W/m² = lux / hệ số (mặc định 120, chỉ gần đúng). PR = (Wh tấm pin / Wp) ÷ (Wh/m² / 1000). PR cần INA tấm pin đọc được.
+- Nâng cao → **Cảm biến bức xạ và PR**: đổi hệ số, Wp tấm pin, hiệu chuẩn theo máy đo, tính lại từ 0. Số cộng dồn mất khi tắt nguồn.
+- Dưới 50 W/m² không tính PR. Ắc quy gần đầy thì bộ sạc giảm công suất nên PR tụt dù hệ thống không lỗi.
+- Không gắn cảm biến thì các phần khác vẫn chạy bình thường. INA mất tín hiệu thì ESP32 tự dò lại mỗi 2 giây, không cần khởi động lại; lúc mất và lúc có lại ghi ở trang Nhật ký.
+
 ## 8. Lệnh Serial (vẫn dùng được như cũ)
 
 `90` (nhập góc) · `cal` → quay trục → `calok 3` (đã quay 3 vòng) · `calcancel` · `tune` / `tune0` / `tune2` · `stop` · `zero` · `pid` / `profile` · `p` (in thông số)
@@ -171,6 +180,7 @@ Serial còn in `>target:` / `>pos:` 5 lần/giây. Có thể vẽ bằng extensi
 | LDR nhảy lung tung khi chưa gắn | chân để hở → đặt `-1` trong `config.h` |
 | Motor bám sáng quay ngược phía sáng | đổi **Hướng quay** trên trang LDR |
 | Motor rung qua lại khi bám sáng | tăng khoảng cách giữa 2 ngưỡng, tăng Lọc nhiễu, giảm Tốc độ bám |
+| Cắm SEN0540 vào thì các INA mất hết | công tắc trên module đang ở UART → rút ra, gạt sang I2C, cắm lại |
 | Web báo mất kết nối | điện thoại tự nhảy sang WiFi khác hoặc 4G → kết nối lại `PID-Motor` |
 | Trang /wifi báo "sai mật khẩu" / "không tìm thấy mạng" | kiểm tra mật khẩu; mạng phải là 2.4 GHz; đặt ESP32 gần router hơn |
 | Mở `pidmotor.local` không được | dùng thẳng IP (xem trang /wifi hoặc Serial Monitor) |
@@ -188,6 +198,8 @@ src/tracker.cpp
 src/hw.cpp            encoder x4 (ngắt), PWM L298N, đọc ADC LDR
 include/wifi_mgr.h    LOGIC WiFi: phát riêng + vào mạng nhà, lưu mật khẩu, tự kết nối lại
 src/wifi_mgr.cpp
+include/light.h       cảm biến nắng SEN0540 (lux)
+src/light.cpp
 src/main.cpp          vòng 1 kHz, web server, Serial
 include/webpage.h     GIAO DIỆN trang PID (HTML/JS nhúng, không cần internet)
 include/webpage_ldr.h GIAO DIỆN trang LDR / bám sáng
