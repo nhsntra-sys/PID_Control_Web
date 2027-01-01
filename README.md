@@ -158,7 +158,7 @@ Mở bằng nút **Bám sáng (LDR) →** ở góc trên trang PID, hoặc nút 
 
 ## 7b. Bức xạ và PR ước tính (SEN0540)
 
-- Giao diện chính → thẻ **Bức xạ và hiệu suất (PR)**: lux, W/m², PR tức thời, PR tích luỹ, Wh tấm pin, Wh/m². Trang Biểu đồ và file CSV cũng có.
+- Giao diện chính → thẻ **Bức xạ và hiệu suất (PR)**: lux, W/m², PR tức thời, PR tích luỹ, Wh tấm pin, Wh/m². Trang Phân tích và file CSV cũng có.
 - W/m² = lux / hệ số (mặc định 120, chỉ gần đúng). PR = (Wh tấm pin / Wp) ÷ (Wh/m² / 1000). PR cần INA tấm pin đọc được.
 - Nâng cao → **Cảm biến bức xạ và PR**: đổi hệ số, Wp tấm pin, hiệu chuẩn theo máy đo, tính lại từ 0. Số cộng dồn mất khi tắt nguồn.
 - Dưới 50 W/m² không tính PR. Ắc quy gần đầy thì bộ sạc giảm công suất nên PR tụt dù hệ thống không lỗi.

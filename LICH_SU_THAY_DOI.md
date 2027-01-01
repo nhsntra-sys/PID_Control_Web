@@ -224,3 +224,15 @@ Backup: `_backup/2027-01-01_truoc_tu_do_chan/`.
 - Dòng vốn đọc có dấu; thêm "Đảo dấu" cho từng con (flash `inainv`, `/inaset?a=&inv=0|1`) khi đấu ngược IN+ / IN-.
   Quy ước: tấm pin, tải dương; ắc quy dương = đang sạc, âm = đang xả. PR chỉ tính phần dương của tấm pin.
 - `/ina` thêm `bus:{sda,scl,s0,c0,lo}` và `inv` ở từng con. Web hiện chân đang dùng, báo 2 dây cắm ngược, báo chân bị kéo xuống 0V, báo dòng tấm pin / tải bị âm.
+
+## 01/01/2027 — Giao diện web theo mẫu Solplanet (D:\28.1\15_Giao_dien_Solplanet_mon_hoc)
+Yêu cầu: "đây là giao diện mẫu cái nào lấy được em lấy theo giao diện này", tạm gác phần đo dòng cao, chỉ làm giao diện và điều khiển.
+Backup: `_backup/2027-01-01_truoc_giao_dien_mau/src_include_docs.tgz` (include, src, README, lịch sử; không có ota_secret.h).
+- Chỉ sửa các file `include/webpage*.h`. Không đổi main.cpp, điều khiển, INA, shunt, API.
+- `webpage_app.h`: thanh trên và menu trái theo mẫu (điện thoại thì menu xuống dưới), 4 thẻ số liệu màu, sơ đồ dòng năng lượng có chấm chạy, 2 thanh tỷ lệ điện, biểu đồ theo màu từng nguồn.
+  Ngôi nhà trong mẫu thay bằng hình tấm pin 2 trục quay theo góc encoder (hình minh hoạ, nét đứt là vị trí đích).
+- Mới: trang "Điều khiển" gom hết nút điều khiển, chọn bước nhích 1/5/15°, nút DỪNG khẩn cấp ở mọi trang, biểu đồ xem 2 phút / 10 phút / 1 giờ.
+- Lệnh gửi không được thì báo đỏ ngay, kể cả dừng khẩn cấp (trước đây vẫn ghi là đã dừng). Đang auto-tune mà đặt góc thì báo thay vì im lặng.
+- Sửa lỗi cũ: nút "Huỷ" auto-tune bấm không có tác dụng.
+- Các trang /pid /ldr /enc /pump /wifi: chỉ đổi màu theo mẫu, bỏ nền tối tự động.
+- Đã biên dịch + link đủ (Arduino 2.0.17, khoảng 1,18 MB / 1,31 MB), thử từng nút với ESP32 giả lập. Chưa chạy trên board thật.

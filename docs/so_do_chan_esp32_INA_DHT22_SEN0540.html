@@ -1,7 +1,7 @@
 <!DOCTYPE html><html><head><meta charset="utf-8"><title>Sơ đồ chân ESP32 + INA + DHT22 + SEN0540</title><style>body{margin:0;background:#f8f9fa}svg{display:block;max-width:100%;height:auto;margin:auto}</style></head><body><svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1586" viewBox="0 0 1600 1586" font-family="DejaVu Sans, Arial, sans-serif">
 <rect width="1600" height="1586" fill="#f8f9fa"/>
 <text x="800" y="52" text-anchor="middle" font-size="30" font-weight="bold" fill="#212529">Sơ đồ đấu dây ESP32 – Solar tracker 2 trục</text>
-<text x="800" y="84" text-anchor="middle" font-size="16" fill="#495057">Theo firmware PID_Control_Web + 4 INA + DHT22 + cảm biến nắng SEN0540 (01/01/2027) · ESP32 DOIT DevKit V1 30 chân · nhìn mặt trên, USB ở dưới</text>
+<text x="800" y="84" text-anchor="middle" font-size="16" fill="#495057">Theo firmware PID_Control_Web + 3 INA + DHT22 + cảm biến nắng SEN0540 (01/01/2027) · ESP32 DOIT DevKit V1 30 chân · nhìn mặt trên, USB ở dưới</text>
 <rect x="660" y="120" width="280" height="738" rx="14" fill="#1b4332" stroke="#0b2318" stroke-width="3"/>
 <rect x="720" y="134" width="160" height="36" rx="3" fill="#ced4da"/><text x="800" y="158" text-anchor="middle" font-size="13" fill="#343a40">ăng-ten WiFi</text>
 <rect x="730" y="340" width="140" height="170" rx="6" fill="#adb5bd" stroke="#6c757d"/><text x="800" y="420" text-anchor="middle" font-size="22" font-weight="bold" fill="#212529">ESP32</text><text x="800" y="446" text-anchor="middle" font-size="13" fill="#343a40">WROOM-32</text>
@@ -53,13 +53,13 @@
 <line x1="630" y1="484" x2="674" y2="484" stroke="#0c8599" stroke-width="4"/>
 <rect x="270" y="466" width="360" height="36" rx="7" fill="#0c8599" stroke="#0c8599" stroke-width="2"/>
 <text x="282" y="483" font-size="15" font-weight="bold" fill="#fff">I²C SCL → các INA + SEN0540</text>
-<text x="282" y="498" font-size="11.5" fill="#fff" opacity="0.92">GPIO25 · 0x40 · 0x41 · 0x44 · 0x45 · 0x1C</text>
+<text x="282" y="498" font-size="11.5" fill="#fff" opacity="0.92">GPIO25 · 0x40 · 0x44 · 0x45 · 0x1C</text>
 <circle cx="674" cy="526" r="8" fill="#ffd43b" stroke="#7a5c00" stroke-width="2"/>
 <text x="690" y="531" font-size="14" font-weight="bold" fill="#fff" text-anchor="start">D26</text>
 <line x1="630" y1="526" x2="674" y2="526" stroke="#0c8599" stroke-width="4"/>
 <rect x="270" y="508" width="360" height="36" rx="7" fill="#0c8599" stroke="#0c8599" stroke-width="2"/>
 <text x="282" y="525" font-size="15" font-weight="bold" fill="#fff">I²C SDA → các INA + SEN0540</text>
-<text x="282" y="540" font-size="11.5" fill="#fff" opacity="0.92">GPIO26 · 0x40 · 0x41 · 0x44 · 0x45 · 0x1C</text>
+<text x="282" y="540" font-size="11.5" fill="#fff" opacity="0.92">GPIO26 · 0x40 · 0x44 · 0x45 · 0x1C</text>
 <circle cx="674" cy="568" r="8" fill="#ffd43b" stroke="#7a5c00" stroke-width="2"/>
 <text x="690" y="573" font-size="14" font-weight="bold" fill="#fff" text-anchor="start">D27</text>
 <line x1="630" y1="568" x2="674" y2="568" stroke="#7048e8" stroke-width="4"/>
@@ -200,45 +200,39 @@
 <rect x="1278.4" y="886" width="18" height="18" rx="3" fill="#f08c00"/><text x="1302.4" y="900" font-size="12.5" fill="#212529">SEN0540</text>
 <rect x="56" y="934" width="736" height="250" rx="10" fill="#fff" stroke="#0c8599" stroke-width="2.5"/>
 <path d="M56 968 V944 Q56 934 66 934 H782 Q792 934 792 944 V968 Z" fill="#0c8599"/>
-<text x="70" y="957" font-size="16" font-weight="bold" fill="#fff">4 INA và cảm biến nắng SEN0540 chung 1 bus I²C</text>
+<text x="70" y="957" font-size="16" font-weight="bold" fill="#fff">3 INA và cảm biến nắng SEN0540 chung 1 bus I²C</text>
 <text x="72" y="1000" font-size="12" font-weight="bold" fill="#0b7285">SDA 26</text><text x="72" y="1018" font-size="12" font-weight="bold" fill="#15aabf">SCL 25</text>
 <line x1="126" y1="996" x2="772" y2="996" stroke="#0b7285" stroke-width="3"/><line x1="126" y1="1014" x2="772" y2="1014" stroke="#15aabf" stroke-width="3"/>
-<line x1="174.7" y1="996" x2="174.7" y2="1038" stroke="#0b7285" stroke-width="2"/><circle cx="174.7" cy="996" r="4" fill="#0b7285"/>
-<line x1="205.2" y1="1014" x2="205.2" y2="1038" stroke="#15aabf" stroke-width="2"/><circle cx="205.2" cy="1014" r="4" fill="#15aabf"/>
-<rect x="132" y="1038" width="122" height="62" rx="6" fill="#6741d9"/>
-<text x="193.0" y="1058" text-anchor="middle" font-size="12.5" font-weight="bold" fill="#fff">INA động cơ</text>
-<text x="193.0" y="1076" text-anchor="middle" font-size="11.5" fill="#fff">0x40</text><text x="193.0" y="1092" text-anchor="middle" font-size="11" fill="#fff">không hàn</text>
-<text x="193.0" y="1118" text-anchor="middle" font-size="12" font-weight="bold" fill="#212529">+12V → L298N</text>
-<line x1="304.7" y1="996" x2="304.7" y2="1038" stroke="#0b7285" stroke-width="2"/><circle cx="304.7" cy="996" r="4" fill="#0b7285"/>
-<line x1="335.2" y1="1014" x2="335.2" y2="1038" stroke="#15aabf" stroke-width="2"/><circle cx="335.2" cy="1014" r="4" fill="#15aabf"/>
-<rect x="262" y="1038" width="122" height="62" rx="6" fill="#6741d9"/>
-<text x="323.0" y="1058" text-anchor="middle" font-size="12.5" font-weight="bold" fill="#fff">INA tấm pin</text>
-<text x="323.0" y="1076" text-anchor="middle" font-size="11.5" fill="#fff">0x41</text><text x="323.0" y="1092" text-anchor="middle" font-size="11" fill="#fff">hàn A0 → VCC</text>
-<text x="323.0" y="1118" text-anchor="middle" font-size="12" font-weight="bold" fill="#212529">pin → bộ sạc PV+</text>
-<line x1="434.7" y1="996" x2="434.7" y2="1038" stroke="#0b7285" stroke-width="2"/><circle cx="434.7" cy="996" r="4" fill="#0b7285"/>
-<line x1="465.2" y1="1014" x2="465.2" y2="1038" stroke="#15aabf" stroke-width="2"/><circle cx="465.2" cy="1014" r="4" fill="#15aabf"/>
-<rect x="392" y="1038" width="122" height="62" rx="6" fill="#6741d9"/>
-<text x="453.0" y="1058" text-anchor="middle" font-size="12.5" font-weight="bold" fill="#fff">INA ắc quy</text>
-<text x="453.0" y="1076" text-anchor="middle" font-size="11.5" fill="#fff">0x44</text><text x="453.0" y="1092" text-anchor="middle" font-size="11" fill="#fff">hàn A1 → VCC</text>
-<text x="453.0" y="1118" text-anchor="middle" font-size="12" font-weight="bold" fill="#212529">ắc quy → +12V</text>
-<line x1="564.7" y1="996" x2="564.7" y2="1038" stroke="#0b7285" stroke-width="2"/><circle cx="564.7" cy="996" r="4" fill="#0b7285"/>
-<line x1="595.2" y1="1014" x2="595.2" y2="1038" stroke="#15aabf" stroke-width="2"/><circle cx="595.2" cy="1014" r="4" fill="#15aabf"/>
-<rect x="522" y="1038" width="122" height="62" rx="6" fill="#6741d9"/>
-<text x="583.0" y="1058" text-anchor="middle" font-size="12.5" font-weight="bold" fill="#fff">INA bơm</text>
-<text x="583.0" y="1076" text-anchor="middle" font-size="11.5" fill="#fff">0x45</text><text x="583.0" y="1092" text-anchor="middle" font-size="11" fill="#fff">A0+A1 → VCC</text>
-<text x="583.0" y="1118" text-anchor="middle" font-size="12" font-weight="bold" fill="#212529">+12V → relay</text>
-<line x1="694.7" y1="996" x2="694.7" y2="1038" stroke="#0b7285" stroke-width="2"/><circle cx="694.7" cy="996" r="4" fill="#0b7285"/>
-<line x1="725.2" y1="1014" x2="725.2" y2="1038" stroke="#15aabf" stroke-width="2"/><circle cx="725.2" cy="1014" r="4" fill="#15aabf"/>
-<rect x="652" y="1038" width="122" height="62" rx="6" fill="#d9480f"/>
-<text x="713.0" y="1058" text-anchor="middle" font-size="12.5" font-weight="bold" fill="#fff">SEN0540</text>
-<text x="713.0" y="1076" text-anchor="middle" font-size="11.5" fill="#fff">0x1C</text><text x="713.0" y="1092" text-anchor="middle" font-size="11" fill="#fff">gạt sang I2C</text>
-<text x="713.0" y="1118" text-anchor="middle" font-size="12" font-weight="bold" fill="#212529">đo nắng → PR</text>
+<line x1="185.9" y1="996" x2="185.9" y2="1038" stroke="#0b7285" stroke-width="2"/><circle cx="185.9" cy="996" r="4" fill="#0b7285"/>
+<line x1="224.39999999999998" y1="1014" x2="224.39999999999998" y2="1038" stroke="#15aabf" stroke-width="2"/><circle cx="224.39999999999998" cy="1014" r="4" fill="#15aabf"/>
+<rect x="132" y="1038" width="154" height="62" rx="6" fill="#6741d9"/>
+<text x="209.0" y="1058" text-anchor="middle" font-size="12.5" font-weight="bold" fill="#fff">INA tấm pin</text>
+<text x="209.0" y="1076" text-anchor="middle" font-size="11.5" fill="#fff">0x45 · INA226</text><text x="209.0" y="1092" text-anchor="middle" font-size="11" fill="#fff">hàn A0 + A1 → VCC</text>
+<text x="209.0" y="1118" text-anchor="middle" font-size="12" font-weight="bold" fill="#212529">pin → bộ sạc PV+</text>
+<line x1="347.9" y1="996" x2="347.9" y2="1038" stroke="#0b7285" stroke-width="2"/><circle cx="347.9" cy="996" r="4" fill="#0b7285"/>
+<line x1="386.4" y1="1014" x2="386.4" y2="1038" stroke="#15aabf" stroke-width="2"/><circle cx="386.4" cy="1014" r="4" fill="#15aabf"/>
+<rect x="294" y="1038" width="154" height="62" rx="6" fill="#6741d9"/>
+<text x="371.0" y="1058" text-anchor="middle" font-size="12.5" font-weight="bold" fill="#fff">INA ắc quy</text>
+<text x="371.0" y="1076" text-anchor="middle" font-size="11.5" fill="#fff">0x40 · INA219</text><text x="371.0" y="1092" text-anchor="middle" font-size="11" fill="#fff">không hàn</text>
+<text x="371.0" y="1118" text-anchor="middle" font-size="12" font-weight="bold" fill="#212529">+12V ↔ ắc quy</text>
+<line x1="509.9" y1="996" x2="509.9" y2="1038" stroke="#0b7285" stroke-width="2"/><circle cx="509.9" cy="996" r="4" fill="#0b7285"/>
+<line x1="548.4" y1="1014" x2="548.4" y2="1038" stroke="#15aabf" stroke-width="2"/><circle cx="548.4" cy="1014" r="4" fill="#15aabf"/>
+<rect x="456" y="1038" width="154" height="62" rx="6" fill="#6741d9"/>
+<text x="533.0" y="1058" text-anchor="middle" font-size="12.5" font-weight="bold" fill="#fff">INA tải</text>
+<text x="533.0" y="1076" text-anchor="middle" font-size="11.5" fill="#fff">0x44 · INA226</text><text x="533.0" y="1092" text-anchor="middle" font-size="11" fill="#fff">hàn A1 → VCC</text>
+<text x="533.0" y="1118" text-anchor="middle" font-size="12" font-weight="bold" fill="#212529">+12V → động cơ + bơm</text>
+<line x1="671.9" y1="996" x2="671.9" y2="1038" stroke="#0b7285" stroke-width="2"/><circle cx="671.9" cy="996" r="4" fill="#0b7285"/>
+<line x1="710.4" y1="1014" x2="710.4" y2="1038" stroke="#15aabf" stroke-width="2"/><circle cx="710.4" cy="1014" r="4" fill="#15aabf"/>
+<rect x="618" y="1038" width="154" height="62" rx="6" fill="#d9480f"/>
+<text x="695.0" y="1058" text-anchor="middle" font-size="12.5" font-weight="bold" fill="#fff">SEN0540</text>
+<text x="695.0" y="1076" text-anchor="middle" font-size="11.5" fill="#fff">0x1C</text><text x="695.0" y="1092" text-anchor="middle" font-size="11" fill="#fff">gạt sang I2C</text>
+<text x="695.0" y="1118" text-anchor="middle" font-size="12" font-weight="bold" fill="#212529">đo nắng → PR</text>
 <text x="72" y="1146" font-size="13" fill="#212529">• Mỗi con: VCC ← thanh 3,3V · GND ← thanh GND · SDA/SCL song song vào 26/25 · ALERT bỏ trống</text>
-<text x="72" y="1168" font-size="13" fill="#212529">• INA: IN+ / IN− nối tiếp trên dây DƯƠNG cần đo · VBUS nối IN− · chỉ tốn 2 chân GPIO cho cả 5 con</text>
+<text x="72" y="1168" font-size="13" fill="#212529">• INA: IN+ / IN− nối tiếp trên dây DƯƠNG cần đo · INA226: chân VBS nối IN+ · cả 4 con chỉ tốn 2 chân GPIO</text>
 <rect x="808" y="934" width="360" height="250" rx="10" fill="#fff" stroke="#e8590c" stroke-width="2.5"/>
 <path d="M808 968 V944 Q808 934 818 934 H1158 Q1168 934 1168 944 V968 Z" fill="#e8590c"/>
 <text x="822" y="957" font-size="16" font-weight="bold" fill="#fff">Driver L298N (2 kênh)</text>
-<text x="824" y="992" font-size="13.5" fill="#212529">• +12V ← thanh 12V qua INA động cơ</text>
+<text x="824" y="992" font-size="13.5" fill="#212529">• +12V ← thanh 12V qua INA tải</text>
 <text x="824" y="1014" font-size="13.5" fill="#212529">• GND ← thanh GND (chung ESP32)</text>
 <text x="824" y="1036" font-size="13.5" fill="#212529">• OUT1/2 → ĐC xoay · OUT3/4 → ĐC nghiêng</text>
 <text x="824" y="1058" font-size="13.5" fill="#212529">• ENA 21 · IN1 22 · IN2 23</text>
@@ -282,7 +276,7 @@
 <text x="1198" y="1225" font-size="16" font-weight="bold" fill="#fff">Tưới cây: relay + độ ẩm đất</text>
 <text x="1200" y="1260" font-size="13.5" fill="#212529">• Relay: IN ← 14 · VCC ← 5V · GND</text>
 <text x="1200" y="1282" font-size="13.5" fill="#212529">• Jumper ở H: kích mức CAO</text>
-<text x="1200" y="1304" font-size="13.5" fill="#212529">• 12V qua INA bơm → COM, NO → bơm</text>
+<text x="1200" y="1304" font-size="13.5" fill="#212529">• 12V sau INA tải → COM, NO → bơm</text>
 <text x="1200" y="1326" font-size="13.5" fill="#212529">• Độ ẩm: AO → 36 · DO → 39</text>
 <text x="1200" y="1348" font-size="13.5" fill="#212529">• VCC độ ẩm ← thanh 3,3V</text>
 <rect x="56" y="1388" width="360" height="168" rx="10" fill="#fff" stroke="#c2255c" stroke-width="2.5"/>
@@ -305,6 +299,6 @@
 <text x="824" y="1446" font-size="13.5" fill="#212529">• Con nào chưa gắn thì tự bỏ qua, các phần khác vẫn chạy. Shunt INA mặc định 0,1 Ω (R100).</text>
 <text x="824" y="1468" font-size="13.5" fill="#212529">• Con INA nào đo dòng nào: đổi trên web, Nâng cao → Gán cảm biến INA.</text>
 <text x="824" y="1490" font-size="13.5" fill="#212529">• Lux, W/m² và PR ước tính: thẻ "Bức xạ và hiệu suất (PR)" trên giao diện chính.</text>
-<text x="824" y="1512" font-size="13.5" fill="#212529">• PR cần INA tấm pin (0x41). Hệ số lux → W/m² cần hiệu chuẩn.</text>
+<text x="824" y="1512" font-size="13.5" fill="#212529">• PR cần INA tấm pin (0x45). Hệ số lux → W/m² cần hiệu chuẩn.</text>
 <text x="824" y="1534" font-size="13.5" fill="#212529">• SEN0540 không tốn thêm chân: dùng 22 GPIO, còn trống GPIO12 (strapping).</text>
 </svg></body></html>

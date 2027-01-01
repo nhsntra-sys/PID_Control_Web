@@ -8,8 +8,6 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
 <style>
 :root{color-scheme:light;--bg:#f4f4f2;--card:#fcfcfb;--line:#e4e3de;--grid:#ecebe6;--tx:#0b0b0b;--tx2:#52514e;--tx3:#8a8983;
 --pos:#2a78d6;--ref:#eb6834;--tgt:#52514e;--u:#1baf7a;--i:#c48a00;--vb:#7c5cd6;--acc:#2a78d6;--ok:#1a7f37;--warn:#b26b00;--bad:#c62828;--chip:#efeee9}
-@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#111110;--card:#1a1a19;--line:#2c2b29;--grid:#252523;--tx:#fff;--tx2:#c3c2b7;--tx3:#8a8983;
---pos:#3987e5;--ref:#d95926;--tgt:#c3c2b7;--u:#199e70;--i:#e0a52a;--vb:#9b80f0;--acc:#3987e5;--ok:#4caf50;--warn:#e0a030;--bad:#ef5350;--chip:#252523}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
 .wrap{max-width:1180px;margin:0 auto;padding:12px 16px 40px}
@@ -82,6 +80,11 @@ box-shadow:0 4px 14px rgba(0,0,0,.15);display:none;white-space:nowrap;font-varia
 @media (max-width:900px){.grid{grid-template-columns:1fr}.col{display:contents}#cdCtl{order:1}#cdChart{order:2}#cdMan{order:3}#cdMet{order:3}#cdMode{order:5}#cdCal{order:4}#cdTune{order:6}#cdPar{order:7}.tiles{grid-template-columns:repeat(3,1fr)}.tiles .tile:nth-child(n+4){display:none}}
 @media (max-width:600px){.motsel{width:100%;order:5}}
 @media (max-width:480px){.tile .v{font-size:21px}#cA{height:240px}}
+/* màu chung theo mẫu Solplanet, xem webpage_app.h */
+:root{--g:linear-gradient(90deg,#3e27bd,#e8215c);--bg:#f4f5fa;--card:#fff;--line:#e2e4ef;--grid:#e2e4ef;--tx:#1b1340;--tx2:#4a4f63;--tx3:#6b7086;--acc:#6a2bb0;--accbg:#efe6fa;--chip:#eceef6;--ok:#0b7f6a;--bad:#d92550}
+body{font-family:Outfit,system-ui,"Segoe UI",sans-serif}.card,.tile{border:0;border-radius:14px;box-shadow:0 2px 14px #1b13400f}
+header{background:var(--g);color:#fff;border-radius:14px;padding:12px 16px}header .conn{color:#fff}header .dot{box-shadow:0 0 0 2px #fff}header a.nav{background:#ffffff2e;border-color:transparent;color:#fff}header a.nav:hover{border-color:#fff}
+button.pri{background:var(--g);background-origin:border-box;border-color:transparent}
 </style></head><body><div class="wrap">
 <header><h1>PID Motor · ESP32</h1><div class="seg motsel" id="segMot"><button data-v="0" onclick="setMot(0)">Động cơ 1<small id="ms0"></small></button><button data-v="1" onclick="setMot(1)">Động cơ 2<small id="ms1"></small></button></div><span id="badge" class="badge">…</span>
 <span class="conn"><span id="dot" class="dot"></span><span id="connT">Đang kết nối</span></span>

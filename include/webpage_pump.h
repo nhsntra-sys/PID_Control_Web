@@ -8,8 +8,6 @@ static const char PUMP_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
 <style>
 :root{color-scheme:light;--bg:#f4f4f2;--card:#fcfcfb;--line:#e4e3de;--tx:#0b0b0b;--tx2:#52514e;--tx3:#8a8983;
 --acc:#2a78d6;--ok:#1a7f37;--bad:#c62828;--chip:#efeee9}
-@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#111110;--card:#1a1a19;--line:#2c2b29;--tx:#fff;--tx2:#c3c2b7;--tx3:#8a8983;
---acc:#3987e5;--ok:#4caf50;--bad:#ef5350;--chip:#252523}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
 .wrap{max-width:560px;margin:0 auto;padding:12px 16px 40px}
@@ -29,6 +27,11 @@ a.nav{font-size:13px;font-weight:600;color:var(--acc);text-decoration:none;borde
 button{flex:1;font:inherit;font-size:18px;font-weight:650;border:1px solid var(--line);background:var(--chip);color:var(--tx);border-radius:10px;padding:16px;cursor:pointer}
 button.onb{background:var(--ok);border-color:var(--ok);color:#fff}
 button.offb{background:var(--bad);border-color:var(--bad);color:#fff}
+/* màu chung theo mẫu Solplanet, xem webpage_app.h */
+:root{--g:linear-gradient(90deg,#3e27bd,#e8215c);--bg:#f4f5fa;--card:#fff;--line:#e2e4ef;--grid:#e2e4ef;--tx:#1b1340;--tx2:#4a4f63;--tx3:#6b7086;--acc:#6a2bb0;--accbg:#efe6fa;--chip:#eceef6;--ok:#0b7f6a;--bad:#d92550}
+body{font-family:Outfit,system-ui,"Segoe UI",sans-serif}.card,.tile{border:0;border-radius:14px;box-shadow:0 2px 14px #1b13400f}
+header{background:var(--g);color:#fff;border-radius:14px;padding:12px 16px}header .conn{color:#fff}header .dot{box-shadow:0 0 0 2px #fff}header a.nav{background:#ffffff2e;border-color:transparent;color:#fff}header a.nav:hover{border-color:#fff}
+button.pri{background:var(--g);background-origin:border-box;border-color:transparent}
 </style></head><body><div class="wrap">
 <header><h1>Tưới cây</h1>
 <span class="conn"><span id="dot" class="dot"></span><span id="connT">Đang kết nối</span></span>

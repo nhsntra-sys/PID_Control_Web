@@ -11,9 +11,6 @@ static const char LDR_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
 :root{color-scheme:light;--bg:#f4f4f2;--card:#fcfcfb;--line:#e4e3de;--grid:#ecebe6;--tx:#0b0b0b;--tx2:#52514e;--tx3:#8a8983;
 --acc:#2a78d6;--ok:#1a7f37;--warn:#b26b00;--bad:#c62828;--chip:#efeee9;--okbg:#dff0e3;--accbg:#dbe8f9;
 --c1:#2a78d6;--c2:#eb6834;--c3:#1baf7a;--c4:#8b5cf6;--pos:#2a78d6;--tgt:#52514e}
-@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#111110;--card:#1a1a19;--line:#2c2b29;--grid:#252523;--tx:#fff;--tx2:#c3c2b7;--tx3:#8a8983;
---acc:#3987e5;--ok:#4caf50;--warn:#e0a030;--bad:#ef5350;--chip:#252523;--okbg:#1d3323;--accbg:#1b2c44;
---c1:#3987e5;--c2:#d95926;--c3:#199e70;--c4:#9b7bf0;--pos:#3987e5;--tgt:#c3c2b7}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
 .wrap{max-width:1180px;margin:0 auto;padding:12px 16px 40px}
@@ -103,6 +100,11 @@ box-shadow:0 4px 14px rgba(0,0,0,.15);display:none;white-space:nowrap;font-varia
 .both{display:flex;gap:8px;margin-top:8px}.both button{flex:1}
 @media (max-width:900px){.grid{grid-template-columns:1fr}.col{display:contents}#cdTrack{order:1}#cdDiff{order:2}#cdChart{order:3}#cdSet{order:4}}
 @media (max-width:600px){.axsel{width:100%;order:5}.tiles{grid-template-columns:repeat(2,1fr)}.tile .v{font-size:24px}#cL{height:200px}}
+/* màu chung theo mẫu Solplanet, xem webpage_app.h */
+:root{--g:linear-gradient(90deg,#3e27bd,#e8215c);--bg:#f4f5fa;--card:#fff;--line:#e2e4ef;--grid:#e2e4ef;--tx:#1b1340;--tx2:#4a4f63;--tx3:#6b7086;--acc:#6a2bb0;--accbg:#efe6fa;--chip:#eceef6;--ok:#0b7f6a;--bad:#d92550}
+body{font-family:Outfit,system-ui,"Segoe UI",sans-serif}.card,.tile{border:0;border-radius:14px;box-shadow:0 2px 14px #1b13400f}
+header{background:var(--g);color:#fff;border-radius:14px;padding:12px 16px}header .conn{color:#fff}header .dot{box-shadow:0 0 0 2px #fff}header a.nav{background:#ffffff2e;border-color:transparent;color:#fff}header a.nav:hover{border-color:#fff}
+button.pri{background:var(--g);background-origin:border-box;border-color:transparent}
 </style></head><body><div class="wrap">
 <header><h1>Bám sáng · LDR</h1><div class="seg axsel" id="segAx"><button data-v="0" onclick="setAx(0)">Trục 1 · động cơ 1<small id="as0"></small></button><button data-v="1" onclick="setAx(1)">Trục 2 · động cơ 2<small id="as1"></small></button></div><span id="badge" class="badge">…</span>
 <span class="conn"><span id="dot" class="dot"></span><span id="connT">Đang kết nối</span></span>

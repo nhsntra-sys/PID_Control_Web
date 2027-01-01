@@ -1,0 +1,5 @@
+Ảnh chụp giao diện web chạy với ESP32 GIẢ LẬP (01/01/2027).
+
+Các con số trong ảnh (công suất, điện áp, dòng, góc, lux, PR...) là số giả lập,
+KHÔNG phải kết quả đo. Chỉ dùng ảnh để giới thiệu giao diện, không đưa số vào
+phần kết quả của báo cáo. Khi dùng nên ghi chú "giao diện với dữ liệu mô phỏng".
