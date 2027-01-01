@@ -245,3 +245,22 @@ Backup: `_backup/2027-01-01_truoc_hieu_ung_so_do_chan/`.
 - `main.cpp`: thêm `GET /pins` trả số chân trong config.h (đổi chân trong config.h thì web tự đổi theo). Không đổi phần điều khiển, INA, shunt.
 - Đã biên dịch + link đủ (Arduino 2.0.17, khoảng 1,20 MB / 1,31 MB, 91%), thử lại mọi nút với ESP32 giả lập. Chưa chạy trên board thật.
 - Sửa thêm cùng ngày, anh Nhân báo không thấy hiệu ứng: máy tắt "Animation effects" của Windows thì trước đây vệt sáng đứng yên, giờ vẫn chạy. Tấm pin đo ra dòng âm cũng hiện vệt sáng. Thêm nút "Chạy thử" 10 giây (không gửi lệnh, không đổi số đo).
+
+## 01/01/2027 — Hiệu chỉnh góc bằng điện thoại, nút NGẮT to giữa màn hình
+Yêu cầu: "em thêm 1 mục hiệu chỉnh đi anh sẽ dùng điện thoại canh chỉnh trục nghiêng"; "khi điều khiển xoay thì hiện cái nút ngắt to ngay giữa màn hình".
+Backup: `_backup/2027-01-01_truoc_hieu_chinh_goc_nut_ngat/`.
+- Trang chính -> Điều khiển -> thẻ "Hiệu chỉnh góc bằng điện thoại": nhập góc điện thoại lúc đầu, quay trục, nhập góc sau. Web báo sai số % và số xung/vòng mới = cũ x (góc web đo / góc điện thoại đo). Áp dụng cho cả 2 động cơ hoặc chỉ trục đang đo.
+- `/cmd?m=&recal=<số xung/vòng>` -> `Controller::rescaleCpr()`: đổi số xung/vòng nhưng GIỮ kết quả Auto-tune (đổi đơn vị Kp, Ki, Kd, K, vmax, amax theo tỉ lệ), lưu flash, ngắt motor. Khoảng công tắc hành trình đã dò thì phải dò lại. (Đổi bằng ô "số xung/vòng" ở trang /pid vẫn như cũ: xoá Auto-tune.)
+- Nút NGẮT tròn, to, giữa màn hình ở trang chính, /pid, /ldr, /enc: hiện khi ESP32 báo có motor đang được cấp PWM hoặc vừa gửi lệnh quay, tự ẩn 1,5 s sau khi motor dừng. Bấm -> `/estop` ngắt cả 2 motor bằng 1 lệnh (tắt chạy tay, bám sáng, auto-tune, dò công tắc), không đụng tới bơm.
+- `/data` (trong `st`), `/ldrdata`, `/encdata` thêm `run`: bit 0 = motor 1 đang quay, bit 1 = motor 2.
+- Đã biên dịch main.cpp + controller.cpp (Arduino 2.0.17), thử thẻ hiệu chỉnh và nút NGẮT với ESP32 giả lập ở trang chính, /pid, /ldr. Trang /enc chưa thử được vì bản giả lập không có /encdata. Chưa chạy trên board thật.
+
+## 01/01/2027 — Giám sát và điều khiển từ xa qua Internet
+Yêu cầu: "esp32 tự kết nối với mạng nhà sau đó anh đi xa dùng 4g hay mạng khác vẫn giám sát và điều khiển được".
+Backup: `_backup/2027-01-01_truoc_giam_sat_tu_xa/`.
+- **Lần này phải nạp bằng cáp USB 1 lần (`NAP_CODE.bat usb`)**: code khoảng 1,40 MB, vượt vùng 1,25 MB cũ, nên `platformio.ini` đổi sang `min_spiffs.csv` (2 vùng 1,9 MB, 71%). Thông số đã lưu vẫn giữ, lần sau lại nạp qua WiFi được.
+- Mới `cloud.h/.cpp` (MQTT + TLS bằng thư viện có sẵn trong ESP-IDF, không thêm thư viện ngoài), `webpage_cloud.h` (trang `/cloud`), `remote_gate.h` (danh sách lệnh được phép từ xa), `docs/index.html` (trang đăng nhập, tải giao diện từ chính ESP32). Cách dùng: README mục 7c.
+- Chọn EMQX Serverless vì HiveMQ Cloud bỏ gói miễn phí từ 31/12/2026, còn Firebase cần 2 kết nối TLS cùng lúc nên tốn gấp đôi RAM.
+- `main.cpp`: `Req` thêm đường `cloud`; `handleCloudRequest()` kiểm tra quyền, góc, lệnh trễ quá 5 giây; `cloudTick()` dừng động cơ / bơm khi mất liên lạc. `/data` thêm `known` (từ lúc bật nguồn đã biết góc thật chưa).
+- Tài khoản nhập trên web, lưu trong flash, không nằm trong code.
+- Đã biên dịch + link đủ. Đã chạy main.cpp, controller.cpp, tracker.cpp, cloud.cpp thật trên PC với phần cứng giả lập và máy chủ MQTT thử: 33 mục đều đạt. `sim/test_remote_gate.cpp` thử riêng bộ lọc lệnh. CHƯA chạy trên board thật và chưa nối EMQX thật (RAM còn lại khi bật TLS xem ở trang `/cloud`).
