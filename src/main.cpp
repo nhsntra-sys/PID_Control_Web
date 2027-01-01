@@ -61,6 +61,7 @@ static volatile uint32_t manSess[MOTOR_N] = {0, 0};      // mã phiên chạy ta
 static const uint32_t MAN_TIMEOUT_MS = 2500; // không nhận lệnh giữ trong khoảng này -> tự dừng
 static volatile bool otaBusy = false;        // đang nạp code qua WiFi -> ép PWM 2 động cơ = 0
 static volatile float outU[MOTOR_N] = {0, 0};   // PWM thực sự xuất ra motor (-1..1, + = IN1/IN3 cao) — cho trang /enc
+static int runMask();   // bit m = động cơ m đang quay (định nghĩa ở phần /cmd)
 static int rstReason = 0;                    // lý do khởi động lại lần gần nhất (để báo sụt áp/brownout lên web)
 
 // Công tắc hành trình: cấu hình từng động cơ (lưu flash)
@@ -450,13 +451,13 @@ static void handleData() {
                 "],\"st\":{\"state\":%d,\"msg\":\"%s\",\"pos\":%.2f,\"vel\":%.1f,\"tgt\":%.2f,\"u\":%.3f,"
                 "\"hold\":%d,\"prog\":%d,\"mode\":%d,\"tuned\":%d,\"cal\":%ld,\"cpr\":%.1f,"
                 "\"m\":{\"id\":%lu,\"from\":%.2f,\"to\":%.2f,\"os\":%.2f,\"ts\":%.0f,\"fe\":%.2f},"
-                "\"man\":%d,\"manU\":%.3f,\"ina\":%d,\"mA\":%.1f,\"V\":%.2f,\"up\":%lu,\"rst\":%d,\"mi\":%d,\"all\":[%d,%d],"
+                "\"man\":%d,\"manU\":%.3f,\"ina\":%d,\"mA\":%.1f,\"V\":%.2f,\"up\":%lu,\"rst\":%d,\"mi\":%d,\"all\":[%d,%d],\"run\":%d,"
                 "\"lim\":{\"pin\":%d,\"en\":%d,\"inv\":%d,\"lv\":%d,\"hit\":%d,\"dir\":%d,"
                 "\"homed\":%d,\"hs\":%d,\"sv\":%d,\"span\":%.2f,\"auto\":%d}}}",
                 (int)st.state, msg, st.pos, st.vel, st.target, st.u, st.holding ? 1 : 0, st.tuneProgress,
                 prof ? 1 : 0, tuned ? 1 : 0, (long)st.calCounts, cpr, (unsigned long)m.id, m.from, m.to, m.overshoot, m.settleMs, m.finalErr,
                 manOn[mi] ? 1 : 0, (float)manU[mi], inaOk ? 1 : 0, (float)inaMA, (float)inaV, (unsigned long)(millis() / 1000), rstReason,
-                mi, other[0], other[1],
+                mi, other[0], other[1], runMask(),
                 limCfg[mi].pin, limCfg[mi].en, limCfg[mi].inv, (int)limRawLv[mi], lHit ? 1 : 0, lDir,
                 hHomed, hStage, hValid, hSpan, homeCfg[mi].autoHome);
   RQ.send(200, "application/json", jbuf);
@@ -476,6 +477,25 @@ static void sendParams() {
            p.kp, p.ki, p.kd, p.vmax, p.amax, p.uDead, p.uMax, p.holdBand, p.K, p.tau, p.useProfile ? 1 : 0,
            p.invert ? 1 : 0, p.tuned ? 1 : 0, p.aggress, p.cpr, rep);
   RQ.send(200, "application/json", jbuf);
+}
+
+// Bit m = 1 khi động cơ m đang được cấp PWM hoặc đang chạy tay -> các trang web hiện nút NGẮT to giữa màn hình
+static int runMask() {
+  int r = 0;
+  for (int m = 0; m < MOTOR_N; m++) if (manOn[m] || fabsf((float)outU[m]) > 0.001f) r |= 1 << m;
+  return r;
+}
+
+// /estop: ngắt CẢ HAI động cơ bằng 1 lệnh (tắt chạy tay, bám sáng, auto-tune, dò công tắc). Không đụng tới bơm.
+static void handleEstop() {
+  LOCK();
+  for (int m = 0; m < MOTOR_N; m++) {
+    manOn[m] = false;
+    trk[m].setEnabled(false, ctrl[m]);
+    ctrl[m].stop();
+  }
+  UNLOCK();
+  RQ.send(200, "application/json", "{\"ok\":1}");
 }
 
 static void handleCmd() {
@@ -515,6 +535,7 @@ static void handleCmd() {
   if (RQ.hasArg("calrun")) c.calRun(RQ.arg("calrun").toFloat());
   if (RQ.hasArg("calok")) c.finishCal(RQ.arg("calok").toFloat());
   if (RQ.hasArg("calcancel")) c.cancelCal();
+  if (RQ.hasArg("recal")) { float v = RQ.arg("recal").toFloat(); if (v >= 20.f && v <= 1e7f) { trk[mi].setEnabled(false, c); c.rescaleCpr(v); } }   // hiệu chỉnh theo góc đo thực tế
   if (RQ.hasArg("home")) { trk[mi].setEnabled(false, c); c.startHome(RQ.arg("home") == "2"); }   // home=2: dò 2 công tắc, home=1: về gốc
   if (RQ.hasArg("zero")) zero = true;
   if (zero) { encoderReset(mi); c.onZero(); }
@@ -559,7 +580,7 @@ static void handleLdrData() {
   LOCK();
   for (int m = 0; m < MOTOR_N; m++) { t[m] = trk[m].status(); st[m] = ctrl[m].status(); }
   UNLOCK();
-  int n = snprintf(jbuf, sizeof(jbuf), "{\"t\":%lu,\"v\":[", (unsigned long)millis());
+  int n = snprintf(jbuf, sizeof(jbuf), "{\"t\":%lu,\"run\":%d,\"v\":[", (unsigned long)millis(), runMask());
   for (int i = 0; i < LDR_N; i++) n += snprintf(jbuf + n, sizeof(jbuf) - n, "%s%.0f", i ? "," : "", t[0].v[i]);
   n += snprintf(jbuf + n, sizeof(jbuf) - n, "],\"pin\":[");
   for (int i = 0; i < LDR_N; i++) n += snprintf(jbuf + n, sizeof(jbuf) - n, "%s%d", i ? "," : "", ldrPin(i));
@@ -630,7 +651,7 @@ static void handleLdrCmd() {
 // ------------------------- Web: trang xem tín hiệu encoder -------------------------
 // /encdata: cả 2 encoder — mức A/B, số xung, số cạnh từng kênh, lỗi, PWM đang xuất
 static void handleEncData() {
-  int n = snprintf(jbuf, sizeof(jbuf), "{\"t\":%lu,\"e\":[", (unsigned long)millis());
+  int n = snprintf(jbuf, sizeof(jbuf), "{\"t\":%lu,\"run\":%d,\"e\":[", (unsigned long)millis(), runMask());
   for (int m = 0; m < MOTOR_N; m++) {
     EncDiag d;
     encDiagRead(m, d);
@@ -899,6 +920,7 @@ static const Route ROUTES[] = {
   {"/data", handleData},
   {"/params", sendParams},
   {"/cmd", handleCmd},
+  {"/estop", handleEstop},
   {"/set", handleSet},
   {"/limset", handleLimSet},
   {"/ldrdata", handleLdrData},

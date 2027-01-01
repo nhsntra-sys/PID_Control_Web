@@ -296,6 +296,29 @@ void Controller::setCpr(float cpr) {
   msg_ = "Đã lưu số xung/vòng. Bước tiếp theo: chạy Auto-tune";
 }
 
+// Hiệu chỉnh theo góc đo thực tế (vd điện thoại đo độ nghiêng): cùng motor, cùng hộp số, chỉ thước đo "độ" đổi.
+// Đổi đơn vị các thông số tính theo độ để motor chạy y như cũ (cùng PWM cho cùng số xung sai lệch) -> không cần Auto-tune lại.
+void Controller::rescaleCpr(float cpr) {
+  if (cpr < 20.f || p_.cpr < 20.f) return;
+  if (state_ == CtrlState::TUNE) abortTune();      // trả thông số về như trước khi tune rồi mới đổi đơn vị
+  if (hs_) homeEnd("Đã huỷ dò công tắc", false);
+  float k = p_.cpr / cpr;          // 1 độ cũ = k độ mới
+  p_.cpr = cpr;
+  degPerCount_ = 360.f / cpr;
+  vs_ = fminf(1.f, 16600.f / cpr);
+  first_ = true;                   // đồng bộ lại góc theo tỉ lệ mới ở chu kỳ sau
+  zeroOff_ = 0; homed_ = false; spanOk_ = false;   // khoảng công tắc đã dò tính theo độ cũ -> dò lại
+  limHas_[0] = limHas_[1] = false;
+  p_.K *= k; p_.vmax *= k; p_.amax *= k;
+  p_.kp /= k; p_.ki /= k; p_.kd /= k;
+  p_.holdBand = fmaxf(p_.holdBand * k, 1.2f * degPerCount_);
+  state_ = CtrlState::IDLE;
+  mActive_ = false;
+  saveReq_ = true;
+  snprintf(report_, sizeof(report_), "Đã hiệu chỉnh số xung/vòng = %.1f theo góc đo thực tế", cpr);
+  msg_ = "Đã hiệu chỉnh góc. Motor đang ngắt, đặt góc để chạy tiếp";
+}
+
 // ---------------------------------------------------------------------------
 void Controller::startMetrics() {
   m_.from = th_; m_.to = target_;
