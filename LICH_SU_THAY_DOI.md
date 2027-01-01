@@ -244,3 +244,4 @@ Backup: `_backup/2027-01-01_truoc_hieu_ung_so_do_chan/`.
 - Nâng cao -> "Sơ đồ chân ESP32": hình 30 chân và bảng từng thiết bị kèm số đang đọc, báo khi 2 thiết bị trùng chân, có nút Tải ảnh.
 - `main.cpp`: thêm `GET /pins` trả số chân trong config.h (đổi chân trong config.h thì web tự đổi theo). Không đổi phần điều khiển, INA, shunt.
 - Đã biên dịch + link đủ (Arduino 2.0.17, khoảng 1,20 MB / 1,31 MB, 91%), thử lại mọi nút với ESP32 giả lập. Chưa chạy trên board thật.
+- Sửa thêm cùng ngày, anh Nhân báo không thấy hiệu ứng: máy tắt "Animation effects" của Windows thì trước đây vệt sáng đứng yên, giờ vẫn chạy. Tấm pin đo ra dòng âm cũng hiện vệt sáng. Thêm nút "Chạy thử" 10 giây (không gửi lệnh, không đổi số đo).
