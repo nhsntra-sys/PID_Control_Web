@@ -212,8 +212,8 @@ td{padding:7px 10px;border-bottom:1px solid #F0F1F3}
      <div class="acts"><span class="sp"></span><button class="btn d" onclick="cmd(AM,'abort=1')">Huỷ</button><button class="btn p" onclick="tune()"><svg class="i"><use href="#i-wand-sparkles"/></svg>Bắt đầu Auto-tune</button></div></div>
    </div>
    <div class="card" style="margin-top:12px"><h3><svg class="i"><use href="#i-gauge"/></svg>Gán cảm biến INA<span class="r">Con INA nào đo dòng nào</span></h3>
-    <p style="color:var(--mut);margin-top:0">Bật bơm hoặc cho động cơ chạy rồi xem con INA nào nhảy số, sau đó chọn đúng dòng cho con đó ở cột "Đang đo dòng". Ví dụ bật bơm mà con 0x41 nhảy thì chọn "Tải" cho 0x41. Chọn trùng dòng thì hai con tự đổi chỗ cho nhau. Đổi xong là lưu ngay, tắt nguồn không mất.</p>
-    <div style="overflow-x:auto"><table><thead><tr><th>Con INA</th><th>Đang đo dòng</th><th>Dòng (mA)</th><th>Điện áp (V)</th><th>Chip</th></tr></thead><tbody id="mapT"><tr><td colspan="5">Đang đọc…</td></tr></tbody></table></div>
+    <p style="color:var(--mut);margin-top:0">Bật bơm hoặc cho động cơ chạy rồi xem con INA nào nhảy số, sau đó chọn đúng dòng cho con đó ở cột "Đang đo dòng". Ví dụ bật bơm mà con 0x41 nhảy thì chọn "Tải" cho 0x41. Chọn trùng dòng thì hai con tự đổi chỗ cho nhau. Dấu của dòng: tấm pin và tải phải dương; ắc quy dương là đang sạc, âm là đang xả. Ngược thì chọn Đảo dấu. Đổi xong là lưu ngay, tắt nguồn không mất.</p>
+    <div style="overflow-x:auto"><table><thead><tr><th>Con INA</th><th>Đang đo dòng</th><th>Dòng (mA)</th><th>Đảo dấu</th><th>Điện áp (V)</th><th>Chip</th></tr></thead><tbody id="mapT"><tr><td colspan="6">Đang đọc…</td></tr></tbody></table></div>
     <div class="msg" id="mapMsg"></div>
     <div class="acts" style="align-items:center;flex-wrap:wrap"><span style="color:var(--mut)">Thử bơm: <b id="mapPump">–</b></span><button class="btn bl" onclick="pump(1)"><svg class="i"><use href="#i-power"/></svg>Bật bơm</button><button class="btn" onclick="pump(0)">Tắt bơm</button><span class="sp"></span><button class="btn" onclick="mapDef()">Về mặc định</button></div></div>
    <div class="card" style="margin-top:12px"><h3><svg class="i"><use href="#i-sun"/></svg>Cảm biến bức xạ và PR<span class="r" id="luxNow"></span></h3>
@@ -312,15 +312,16 @@ function render(){$('cDot').style.background=ok?'var(--ok)':fails?'var(--bad)':'
 // Ghi nhật ký lúc từng con INA mất / có lại, và gợi ý chỗ kiểm tra
 let inaSt={};
 function inaWatch(i){i.ch.forEach(c=>{const o=inaSt[c.k],v=c.ok?1:0;if(o&&o.a==c.a&&o.v!=v)log(v?'Thông tin':'Cảnh báo',(v?'Có lại INA ':'Mất tín hiệu INA ')+c.n+' (0x'+c.a.toString(16)+')');inaSt[c.k]={a:c.a,v}});
- const no=i.ch.filter(c=>!c.ok),x=i.lux;
- msg('inaMsg',!no.length?'':no.length<i.ch.length?'Không đọc được INA: '+no.map(c=>c.n+' (0x'+c.a.toString(16)+')').join(', ')+'. ESP32 đang tự dò lại, kiểm tra dây và địa chỉ của con này.':
-  x&&x.ok?'Mất cả '+no.length+' con INA nhưng SEN0540 vẫn đọc được, nên đường SDA/SCL chưa chết hẳn. Kiểm tra trước dây VCC 3,3V và GND của nhóm INA.':'Mất hết cảm biến I²C. Kiểm tra dây SDA 26, SCL 25, VCC, GND; nếu vẫn mất thì rút từng con để tìm con kéo chết đường dây.','bad')}
+ const no=i.ch.filter(c=>!c.ok),x=i.lux,b=i.bus,ng=i.ch.find(c=>c.ok&&c.k!='acquy'&&c.mA<-20);
+ if(b){const sw=b.sda==b.c0&&b.scl==b.s0;$('inaInfo').textContent='I²C: SDA GPIO'+b.sda+', SCL GPIO'+b.scl+(sw?' (2 dây đang cắm ngược, ESP32 đã tự nhận)':b.sda!=b.s0||b.scl!=b.c0?' (tự dò)':'')}
+ msg('inaMsg',!no.length?ng?'Dòng '+ng.n.toLowerCase()+' đang âm: INA đấu ngược IN+ / IN−, hoặc gán nhầm con. Nếu gán đúng rồi thì vào Nâng cao, Gán cảm biến INA, chọn Đảo dấu cho con 0x'+ng.a.toString(16)+'.':'':no.length<i.ch.length?'Không đọc được INA: '+no.map(c=>c.n+' (0x'+c.a.toString(16)+')').join(', ')+'. ESP32 đang tự dò lại, kiểm tra dây và địa chỉ của con này.':
+  x&&x.ok?'Mất cả '+no.length+' con INA nhưng SEN0540 vẫn đọc được, nên đường SDA/SCL chưa chết hẳn. Kiểm tra trước dây VCC 3,3V và GND của nhóm INA.':b&&b.lo?'Mất hết cảm biến I²C: '+[b.lo&1?'GPIO'+b.s0+' (SDA)':'',b.lo&2?'GPIO'+b.c0+' (SCL)':''].filter(Boolean).join(' và ')+' đang bị kéo xuống 0V. Có dây chạm GND hoặc một con cảm biến hỏng / mất nguồn đang giữ đường dây, rút từng con để tìm.':'Mất hết cảm biến I²C, ESP32 đang tự dò lại cả chân SDA/SCL. Kiểm tra dây SDA 26, SCL 25, VCC, GND; nếu vẫn mất thì rút từng con để tìm con kéo chết đường dây.','bad')}
 function renderIna(d0){const i=S.i,ac=inaCh('acquy'),pv=inaCh('pin');
  $('kV').textContent=ac?fx(ac.V,2):d0.ina?fx(d0.V,2):'–';$('kPv').textContent=pv?fx(pv.V*pv.mA/1000,2):'–';
  if(!i||!i.ch){$('sIna').textContent=d0.ina?'1 con (firmware cũ)':'Không thấy cảm biến';return}
  inaWatch(i);const n=i.ch.filter(c=>c.t).length;$('sIna').textContent=n?n+'/'+i.ch.length+' con đang đo':'Không thấy cảm biến';
  $('inaT').innerHTML=i.ch.map(c=>'<tr><td><b>'+c.n+'</b></td><td>0x'+c.a.toString(16).toUpperCase()+'</td><td>'+(c.t?'INA'+c.t:'<span style="color:var(--mut)">không thấy</span>')+'</td>'+
-  (c.ok?'<td>'+fx(c.V,2)+'</td><td>'+fx(c.mA,0)+'</td><td>'+fx(c.V*c.mA/1000,2)+'</td>':'<td>–</td><td>–</td><td>–</td>')+'</tr>').join('');
+  (c.ok?'<td>'+fx(c.V,2)+'</td><td>'+(c.k=='acquy'&&c.mA>0?'+':'')+fx(c.mA,0)+(c.k=='acquy'?c.mA>20?' <span class="okt">đang sạc</span>':c.mA<-20?' <span class="wt">đang xả</span>':'':'')+'</td><td>'+fx(c.V*c.mA/1000,2)+'</td>':'<td>–</td><td>–</td><td>–</td>')+'</tr>').join('');
  const h=i.dht;if(h&&h.pin>=0){$('dhtT').textContent=h.ok?fx(h.t,1)+' °C · '+fx(h.h,1)+' % ẩm':'Không đọc được (kiểm tra dây DATA, trở 10k)';
   $('kT').textContent=h.ok?fx(h.t,1):'–';$('kH').textContent=h.ok?'°C · '+fx(h.h,0)+'%':'°C'}else $('dhtT').textContent='Chưa bật trong firmware'}
 const vn=(v,n=0)=>(+v).toLocaleString('vi-VN',{minimumFractionDigits:n,maximumFractionDigits:n});
@@ -391,9 +392,10 @@ window.tune=async()=>{if(!confirm('Trục '+(AM+1)+' sẽ tự chạy qua lại 
 const JP={64:'không hàn',65:'hàn A0',68:'hàn A1',69:'hàn A0 + A1'},hx=a=>'0x'+a.toString(16).toUpperCase();
 let mapBusy=false,mapSig='';
 function drawMap(){const i=S.i;if(!i||!i.ch||mapBusy)return;const c=i.ch.concat(i.sp||[]).sort((a,b)=>a.a-b.a),sig=c.map(x=>x.a+':'+x.t+(x.k?'':'-')).join();
- if(sig!=mapSig){mapSig=sig;$('mapT').innerHTML=c.map(x=>'<tr><td><b>'+hx(x.a)+'</b> <span style="color:var(--mut)">'+(JP[x.a]||'')+'</span></td><td><select class="f" style="min-width:105px" aria-label="Dòng đo của INA '+hx(x.a)+'" data-a="'+x.a+'">'+(x.k?'':'<option value="">Chưa dùng</option>')+i.ch.map(y=>'<option value="'+y.k+'">'+y.n+'</option>').join('')+'</select></td><td></td><td></td><td>'+(x.t?'INA'+x.t:'<span style="color:var(--mut)">không thấy</span>')+'</td></tr>').join('');
+ if(sig!=mapSig){mapSig=sig;$('mapT').innerHTML=c.map(x=>'<tr><td><b>'+hx(x.a)+'</b> <span style="color:var(--mut)">'+(JP[x.a]||'')+'</span></td><td><select class="f" style="min-width:105px" aria-label="Dòng đo của INA '+hx(x.a)+'" data-a="'+x.a+'">'+(x.k?'':'<option value="">Chưa dùng</option>')+i.ch.map(y=>'<option value="'+y.k+'">'+y.n+'</option>').join('')+'</select></td><td></td><td><input type="checkbox" aria-label="Đảo dấu dòng INA '+hx(x.a)+'" data-i="'+x.a+'"></td><td></td><td>'+(x.t?'INA'+x.t:'<span style="color:var(--mut)">không thấy</span>')+'</td></tr>').join('');
+  $('mapT').querySelectorAll('input').forEach(e=>e.onchange=()=>mapSet('a='+e.dataset.i+'&inv='+(e.checked?1:0)));
   $('mapT').querySelectorAll('select').forEach(e=>e.onchange=()=>e.value&&mapSet('a='+e.dataset.a+'&k='+e.value))}
- c.forEach((x,n)=>{const w=$('mapT').rows[n].cells,e=w[1].firstChild;w[2].textContent=x.ok?fx(x.mA,0):'–';w[3].textContent=x.ok?fx(x.V,2):'–';if(document.activeElement!==e)e.value=x.k||''});
+ c.forEach((x,n)=>{const w=$('mapT').rows[n].cells,e=w[1].firstChild;w[2].textContent=x.ok?fx(x.mA,0):'–';w[3].firstChild.checked=!!x.inv;w[4].textContent=x.ok?fx(x.V,2):'–';if(document.activeElement!==e)e.value=x.k||''});
  $('mapPump').textContent=S.p?S.p.on?'đang chạy':'đang tắt':'–'}
 async function mapSet(q){mapBusy=true;let t,c='bad';try{const r=await get('/inaset?'+q);
   if(!r.ok)t=r.err||'Không đổi được';else{S.i=await get('/ina');S.it=Date.now();c=r.sv?'ok':'bad';

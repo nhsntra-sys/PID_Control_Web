@@ -60,8 +60,12 @@
 //   không hàn = 0x40 · A0 -> VCC = 0x41 · A1 -> VCC = 0x44 · A0 + A1 -> VCC = 0x45
 // Firmware tự nhận ra chip ở mỗi địa chỉ là INA219 hay INA226. Con nào chưa gắn thì bỏ qua và dò lại mỗi 2 giây:
 // cắm lại dây, hoặc mất nguồn rồi có lại, thì web tự hiện lại, không cần khởi động lại ESP32.
-#define INA_SDA_PIN 26
+#define INA_SDA_PIN 26        // chân ưu tiên, thử trước
 #define INA_SCL_PIN 25
+// Tự dò chân: không thấy cảm biến nào thì thử mọi cặp SDA/SCL trong danh sách này, kể cả 2 dây cắm ngược nhau.
+// CHỈ để chân trống hoặc chân công tắc hành trình (đang bật công tắc thì tự bỏ qua). KHÔNG thêm chân động cơ, relay, encoder,
+// LDR, DHT22; không thêm 12 (kéo lên lúc bật nguồn là ESP32 không khởi động được), 34-39 (chỉ đọc), 6-11 (flash).
+#define I2C_PIN_CANDIDATES {26, 25, 5, 15}
 #define I2C_HZ 100000         // tốc độ bus I2C. 100 kHz chịu dây dài tốt hơn 400 kHz (đến 01/01/2027 là 400000)
 #define INA_RESCAN_MS 2000    // chu kỳ dò lại con INA bị mất
 

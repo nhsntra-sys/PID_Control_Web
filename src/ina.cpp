@@ -21,6 +21,9 @@ static uint8_t fail[INA_DEV_MAX] = {0};  // số lần đọc lỗi liên tiếp
 static uint8_t dev[INA_MAX] = {0};       // dev[kênh] = con đang đo kênh đó
 static const int LOST_AFTER = 5;         // lỗi 5 lần liền (~1 s) -> coi như mất, chờ inaRescan() tìm lại
 
+static int pSda = INA_SDA_PIN, pScl = INA_SCL_PIN, lowPins = 0;
+static volatile uint16_t invMask = 0;    // đảo dấu dòng: module đấu ngược IN+ / IN-
+
 static bool readReg(uint8_t a, uint8_t reg, uint16_t& v) {
   Wire.beginTransmission(a);
   Wire.write(reg);
@@ -60,10 +63,74 @@ static bool probe(int d) {
   return true;
 }
 
-int inaBegin() {
-  for (int c = 0; c < NC; c++) dev[c] = inaDefDev(c);
-  Wire.begin(INA_SDA_PIN, INA_SCL_PIN, I2C_HZ);
+// ---- Tự dò chân SDA/SCL ----
+static bool ack(uint8_t a) { Wire.beginTransmission(a); return Wire.endTransmission() == 0; }
+static bool busAlive() {
+  if (ack(0x08)) return false;                       // địa chỉ không ai dùng mà cũng trả lời -> đường dây nhiễu, không tin
+  for (int d = 0; d < ND; d++) if (ack(DEV[d].addr) && ack(DEV[d].addr)) return true;
+  return ack(LIGHT_ADDR) && ack(LIGHT_ADDR);
+}
+// Cả 2 dây I2C lúc nghỉ phải ở mức cao. SDA bị giữ thấp thì gửi 9 xung SCL cho chip đang kẹt nhả ra.
+static bool linesIdle(int sda, int scl) {
+  pinMode(sda, INPUT_PULLUP);
+  pinMode(scl, INPUT_PULLUP);
+  delayMicroseconds(100);
+  if (!digitalRead(scl)) return false;
+  if (digitalRead(sda)) return true;
+  digitalWrite(scl, HIGH);
+  pinMode(scl, OUTPUT_OPEN_DRAIN);
+  for (int i = 0; i < 9; i++) {
+    digitalWrite(scl, LOW); delayMicroseconds(5);
+    digitalWrite(scl, HIGH); delayMicroseconds(5);
+  }
+  pinMode(scl, INPUT_PULLUP);
+  delayMicroseconds(20);
+  return digitalRead(sda);
+}
+static void openBus(int sda, int scl) {
+  Wire.begin(sda, scl, I2C_HZ);
   Wire.setTimeOut(10);
+  pSda = sda;
+  pScl = scl;
+}
+static bool tryPins(int sda, int scl) {
+  if (!linesIdle(sda, scl)) return false;
+  openBus(sda, scl);
+  if (busAlive()) return true;
+  Wire.end();
+  pinMode(sda, INPUT_PULLUP);
+  pinMode(scl, INPUT_PULLUP);
+  return false;
+}
+
+bool inaFindBus(bool (*pinFree)(int)) {
+  static const int8_t P[] = I2C_PIN_CANDIDATES;
+  const int n = sizeof(P);
+  Wire.end();
+  pinMode(INA_SDA_PIN, INPUT_PULLUP);
+  pinMode(INA_SCL_PIN, INPUT_PULLUP);
+  delayMicroseconds(100);
+  lowPins = (digitalRead(INA_SDA_PIN) ? 0 : 1) | (digitalRead(INA_SCL_PIN) ? 0 : 2);
+  if (tryPins(INA_SDA_PIN, INA_SCL_PIN) || tryPins(INA_SCL_PIN, INA_SDA_PIN)) return true;
+  for (int i = 0; i < n; i++)
+    for (int j = 0; j < n; j++) {
+      const int a = P[i], b = P[j];
+      if (a == b || (a == INA_SDA_PIN && b == INA_SCL_PIN) || (a == INA_SCL_PIN && b == INA_SDA_PIN)) continue;
+      if (pinFree(a) && pinFree(b) && tryPins(a, b)) return true;
+    }
+  openBus(INA_SDA_PIN, INA_SCL_PIN);
+  return false;
+}
+int inaSda() { return pSda; }
+int inaScl() { return pScl; }
+int inaLowPins() { return lowPins; }
+uint16_t inaInvMask() { return invMask; }
+void inaSetInvMask(uint16_t m) { invMask = m; }
+bool inaDevInv(int d) { return inaDevAddr(d) && (invMask >> (inaDevAddr(d) & 15) & 1); }
+
+int inaBegin(bool (*pinFree)(int)) {
+  for (int c = 0; c < NC; c++) dev[c] = inaDefDev(c);
+  inaFindBus(pinFree);
   return inaRescan();
 }
 
@@ -110,6 +177,7 @@ bool inaReadDev(int d, float& mA, float& volt) {
   }
   if (fail[d]) { fail[d] = 0; config(d); }   // vừa có lại: chip có thể đã mất nguồn và quên cấu hình
   mA = (int16_t)sh * (type[d] == 226 ? 0.0025f : 0.01f) / DEV[d].shunt;
+  if (inaDevInv(d)) mA = -mA;
   volt = type[d] == 226 ? bus * 0.00125f : (bus >> 3) * 0.004f;
   return true;
 }

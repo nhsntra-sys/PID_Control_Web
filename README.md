@@ -22,7 +22,7 @@ Phần cứng và chân nối giữ nguyên như project `PID_Control` cũ.
 | GPIO 32 | LDR 3 — trục động cơ 1 (cặp với LDR 1) |
 | GPIO 35 | LDR 2 — trục động cơ 2 |
 | GPIO 33 | LDR 4 — trục động cơ 2 (cặp với LDR 2) |
-| GPIO 26 / 25 | SDA / SCL của 3 INA219/INA226: tải, tấm pin, ắc quy (mặc định 0x40, 0x41, 0x44; 0x45 cũng nhận). Con nào đo dòng nào: web → Nâng cao → **Gán cảm biến INA** |
+| GPIO 26 / 25 | SDA / SCL của 3 INA219/INA226: tải, tấm pin, ắc quy (mặc định 0x40, 0x41, 0x44; 0x45 cũng nhận). Cắm ngược SDA/SCL hoặc cắm sang GPIO 5/15 (khi chưa bật công tắc hành trình) thì ESP32 tự dò ra. Con nào đo dòng nào: web → Nâng cao → **Gán cảm biến INA** |
 | GPIO 26 / 25 (chung bus) | Cảm biến nắng DFRobot SEN0540 (0x1C): D/T → 26, C/R → 25, + → 3,3V, − → GND. **Gạt công tắc trên module sang I2C trước khi cắm** |
 | GND | GND L298N + GND encoder (**bắt buộc chung mass**) |
 

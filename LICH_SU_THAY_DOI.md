@@ -215,3 +215,12 @@ Backup: `_backup/2027-01-01_truoc_3_INA/`.
 - `I2C_HZ` 400000 -> 100000 (SEN0540 vốn chạy 100 kHz và không bị mất). Con đo tải đọc khoảng 500 lần/giây thay vì ~1000.
 - `/ina` thêm `sp` (con INA có thật nhưng chưa dùng). `/inaset` dùng khoá `tai|pin|acquy`. Serial: `>dong_mA`, `>ap_V` giờ là của tải.
 - Web: "Công suất tải", báo con INA nào mất và gợi ý chỗ kiểm tra, ghi nhật ký lúc mất / có lại, CSV thêm 3 cột ắc quy ở cuối.
+
+## 01/01/2027 — Tự dò chân SDA/SCL, dòng có dấu âm dương
+Yêu cầu: "chương trình tự dò chân INA luôn, dòng nhận tín hiệu âm dương luôn, kiểu tự dò SDA SCL luôn".
+Backup: `_backup/2027-01-01_truoc_tu_do_chan/`.
+- `inaFindBus()`: thử SDA 26 / SCL 25, rồi đảo ngược 2 dây, rồi mọi cặp trong `I2C_PIN_CANDIDATES` (26, 25, 5, 15). Nhận khi có INA hoặc SEN0540 trả lời.
+  Chạy lúc khởi động và khi ~10 s không thấy cảm biến nào. Chân công tắc hành trình đang bật thì bỏ qua. SDA bị giữ thấp thì gửi 9 xung SCL để gỡ kẹt.
+- Dòng vốn đọc có dấu; thêm "Đảo dấu" cho từng con (flash `inainv`, `/inaset?a=&inv=0|1`) khi đấu ngược IN+ / IN-.
+  Quy ước: tấm pin, tải dương; ắc quy dương = đang sạc, âm = đang xả. PR chỉ tính phần dương của tấm pin.
+- `/ina` thêm `bus:{sda,scl,s0,c0,lo}` và `inv` ở từng con. Web hiện chân đang dùng, báo 2 dây cắm ngược, báo chân bị kéo xuống 0V, báo dòng tấm pin / tải bị âm.

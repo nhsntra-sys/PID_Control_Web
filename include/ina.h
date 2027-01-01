@@ -7,10 +7,17 @@
 // Các hàm có dùng I2C chỉ gọi trong inaTask (hoặc setup, trước khi tạo task) để không tranh bus.
 #define INA_MAX 4       // số kênh tối đa
 #define INA_DEV_MAX 4   // số con tối đa
-int  inaBegin();                                   // mở bus + dò mọi địa chỉ, trả về số con tìm thấy
+int  inaBegin(bool (*pinFree)(int));               // tự dò chân + mở bus + dò mọi địa chỉ, trả về số con tìm thấy
+bool inaFindBus(bool (*pinFree)(int));             // tìm cặp chân SDA/SCL có cảm biến trả lời; false = không thấy (giữ chân mặc định)
+int  inaSda();                                     // chân đang dùng
+int  inaScl();
+int  inaLowPins();                                 // lần dò gần nhất: 1 = chân SDA mặc định bị kéo xuống 0V, 2 = SCL, 3 = cả hai
 int  inaRescan();                                  // dò lại các con đang mất / chưa thấy, trả về số con vừa thấy thêm
 void inaAssign(const uint8_t* devOfCh);            // đổi con INA cho từng kênh
-bool inaReadDev(int d, float& mA, float& volt);    // dòng (mA) + áp bus (V); lỗi nhiều lần liền thì coi như mất con đó
+uint16_t inaInvMask();                             // các con đang đảo dấu dòng (bit = 4 bit cuối địa chỉ)
+void inaSetInvMask(uint16_t m);
+bool inaDevInv(int d);
+bool inaReadDev(int d, float& mA, float& volt);    // dòng (mA, có dấu) + áp bus (V); lỗi nhiều lần liền thì coi như mất con đó
 
 int  inaCount();                                   // số kênh
 const char* inaName(int ch);                       // tên hiện trên web, vd "Tấm pin"
