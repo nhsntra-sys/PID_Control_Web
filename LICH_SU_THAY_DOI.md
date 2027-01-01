@@ -236,3 +236,11 @@ Backup: `_backup/2027-01-01_truoc_giao_dien_mau/src_include_docs.tgz` (include, 
 - Sửa lỗi cũ: nút "Huỷ" auto-tune bấm không có tác dụng.
 - Các trang /pid /ldr /enc /pump /wifi: chỉ đổi màu theo mẫu, bỏ nền tối tự động.
 - Đã biên dịch + link đủ (Arduino 2.0.17, khoảng 1,18 MB / 1,31 MB), thử từng nút với ESP32 giả lập. Chưa chạy trên board thật.
+
+## 01/01/2027 — Sơ đồ năng lượng có vệt sáng chạy, biểu tượng mới, sơ đồ chân trong Nâng cao
+Yêu cầu: "Làm cái hiệu ứng năng lượng đi từ đâu tới đâu luôn sao cho đẹp", biểu tượng theo kiểu app mẫu; "tổng hợp lại các bản sơ đồ chân của các linh kiện động cơ cảm biến các thứ vô web luôn, đưa vào phần nâng cao".
+Backup: `_backup/2027-01-01_truoc_hieu_ung_so_do_chan/`.
+- `webpage_app.h`: vệt sáng chạy từ nguồn tới nơi nhận, đổi màu theo nguồn cấp, ắc quy xả thì đổi chiều; biểu tượng chuyển động khi đang chạy (bánh răng, bơm, mặt trời, vạch ắc quy); một câu nói rõ điện từ đâu tới đâu. Biểu tượng tự vẽ bằng SVG.
+- Nâng cao -> "Sơ đồ chân ESP32": hình 30 chân và bảng từng thiết bị kèm số đang đọc, báo khi 2 thiết bị trùng chân, có nút Tải ảnh.
+- `main.cpp`: thêm `GET /pins` trả số chân trong config.h (đổi chân trong config.h thì web tự đổi theo). Không đổi phần điều khiển, INA, shunt.
+- Đã biên dịch + link đủ (Arduino 2.0.17, khoảng 1,20 MB / 1,31 MB, 91%), thử lại mọi nút với ESP32 giả lập. Chưa chạy trên board thật.

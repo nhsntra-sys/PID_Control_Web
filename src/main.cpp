@@ -820,6 +820,18 @@ static void handlePumpData() {
   RQ.send(200, "application/json", b);
 }
 // /pumpcmd?on=0|1
+// GET /pins: số chân đang biên dịch trong code (config.h) để web vẽ sơ đồ chân. Chân công tắc hành trình xem /data, SDA/SCL tự dò xem /ina
+static void handlePins() {
+  char b[320];
+  snprintf(b, sizeof(b),
+           "{\"m1\":[%d,%d,%d],\"m2\":[%d,%d,%d],\"e1\":[%d,%d],\"e2\":[%d,%d],\"ldr\":[%d,%d,%d,%d],\"i2c\":[%d,%d],"
+           "\"light\":%d,\"dht\":%d,\"relay\":%d,\"high\":%d,\"soil\":[%d,%d]}",
+           MOTOR_PWM_PIN, MOTOR_IN1_PIN, MOTOR_IN2_PIN, MOTOR2_PWM_PIN, MOTOR2_IN1_PIN, MOTOR2_IN2_PIN,
+           ENC_A_PIN, ENC_B_PIN, ENC2_A_PIN, ENC2_B_PIN, LDR_PIN_1, LDR_PIN_2, LDR_PIN_3, LDR_PIN_4, INA_SDA_PIN, INA_SCL_PIN,
+           LIGHT_ADDR, DHT_PIN, PUMP_RELAY_PIN, PUMP_ACTIVE_LOW ? 0 : 1, SOIL_AO_PIN, SOIL_DO_PIN);
+  RQ.send(200, "application/json", b);
+}
+
 static void handlePumpCmd() {
   if (RQ.hasArg("on")) {
     pumpSet(RQ.arg("on") == "1");
@@ -880,6 +892,7 @@ static const Route ROUTES[] = {
   {"/pump", [] { RQ.sendP(200, "text/html", PUMP_HTML); }},
   {"/pumpdata", handlePumpData},
   {"/pumpcmd", handlePumpCmd},
+  {"/pins", handlePins},
   {"/ina", handleIna},
   {"/inaset", handleInaSet},
   {"/luxset", handleLuxSet},
