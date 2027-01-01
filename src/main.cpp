@@ -15,6 +15,8 @@
 #include "ina.h"         // INA219/INA226 đo dòng: tải, tấm pin, ắc quy; xem INA_CHANNELS trong config.h
 #include "light.h"       // cảm biến ánh sáng DFRobot SEN0540 (lux -> bức xạ, PR ước tính)
 #include "wifi_mgr.h"      // WiFi: phát riêng + vào mạng nhà (trang /wifi)
+#include "cloud.h"         // giám sát + điều khiển từ xa qua Internet (trang /cloud)
+#include "remote_gate.h"   // lọc lệnh từ xa
 #include "ota.h"           // nạp code qua WiFi (NAP_CODE.bat trên máy tính)
 #include "webpage.h"       // giao diện trang PID
 #include "webpage_ldr.h"   // giao diện trang LDR / bám sáng
@@ -61,6 +63,8 @@ static volatile uint32_t manSess[MOTOR_N] = {0, 0};      // mã phiên chạy ta
 static const uint32_t MAN_TIMEOUT_MS = 2500; // không nhận lệnh giữ trong khoảng này -> tự dừng
 static volatile bool otaBusy = false;        // đang nạp code qua WiFi -> ép PWM 2 động cơ = 0
 static volatile float outU[MOTOR_N] = {0, 0};   // PWM thực sự xuất ra motor (-1..1, + = IN1/IN3 cao) — cho trang /enc
+static volatile bool posKnown[MOTOR_N] = {false, false};   // từ lúc bật nguồn đã "Đặt vị trí = 0" tại chỗ -> góc trên web là góc thật
+static bool angleKnown(int m) { return posKnown[m] || ctrl[m].homed(); }   // hoặc đã về gốc bằng công tắc. Gọi trong LOCK()
 static int runMask();   // bit m = động cơ m đang quay (định nghĩa ở phần /cmd)
 static int rstReason = 0;                    // lý do khởi động lại lần gần nhất (để báo sụt áp/brownout lên web)
 
@@ -363,6 +367,8 @@ static char jbuf[12288];
 // Các dòng Serial khác (nhật ký, lệnh gõ tay) vẫn dùng bình thường.
 struct Req {
   bool usb = false;
+  bool cloud = false;             // yêu cầu từ xa qua Internet (tham số cũng nằm trong k/v như USB)
+  char cid[16] = "";              // máy xem đã gửi yêu cầu từ xa
   static const int NMAX = 16;
   String k[NMAX], v[NMAX];
   int n = 0;
@@ -380,11 +386,13 @@ struct Req {
   int args() { return usb ? n : server.args(); }
   void send(int code, const char* type, const char* body) {
     if (!usb) { server.send(code, type, body); return; }
-    sendUsb(code, body, strlen(body));
+    if (cloud) cloudReply(cid, id, code, body, strlen(body), false);
+    else sendUsb(code, body, strlen(body));
   }
   void sendP(int code, const char* type, PGM_P html) {
     if (!usb) { server.send_P(code, type, html); return; }
-    sendUsb(code, html, strlen_P(html));
+    if (cloud) cloudReply(cid, id, code, html, strlen_P(html), true);
+    else sendUsb(code, html, strlen_P(html));
   }
   void sendUsb(int code, const char* body, size_t len) {
     char h[40];
@@ -395,6 +403,7 @@ struct Req {
   }
 };
 static Req RQ;
+static bool remMove[MOTOR_N] = {false, false}, remPump = false;   // trục / bơm đang chạy theo lệnh từ xa (xem cloudTick)
 static uint32_t usbLast = 0;        // lần cuối nhận yêu cầu qua USB -> tạm tắt in Teleplot cho đỡ nghẽn
 
 static void jsonEsc(char* dst, size_t n, const char* s) {
@@ -419,7 +428,7 @@ static void handleData() {
   if (since > seq) since = 0;                        // ESP32 vừa khởi động lại
   if (seq - since > RING - 8) since = seq - (RING - 8);
   if (seq - since > 200) since = seq - 200;          // tối đa 200 mẫu / lần
-  if (RQ.hasArg("ns")) since = seq;                   // ns=1: chỉ lấy trạng thái, không kèm mẫu biểu đồ (giao diện chính dùng cho nhẹ)
+  if (RQ.hasArg("ns") || RQ.cloud) since = seq;                   // ns=1: chỉ lấy trạng thái, không kèm mẫu biểu đồ (giao diện chính dùng cho nhẹ)
 
   int n = snprintf(jbuf, sizeof(jbuf), "{\"seq\":%lu,\"s\":[", (unsigned long)seq);
   for (uint32_t i = since; i < seq; i++) {
@@ -442,6 +451,7 @@ static void handleData() {
   int lDir = ctrl[mi].limitDir();
   int hHomed = ctrl[mi].homed(), hStage = ctrl[mi].homeStage(), hValid = ctrl[mi].spanValid();
   float hSpan = ctrl[mi].span();
+  const int known = angleKnown(mi) ? 1 : 0;
   int other[MOTOR_N];                                  // trạng thái cả 2 động cơ (hiện trên nút chọn động cơ)
   for (int k = 0; k < MOTOR_N; k++) other[k] = manOn[k] ? 9 : (int)ctrl[k].status().state;
   UNLOCK();
@@ -451,13 +461,13 @@ static void handleData() {
                 "],\"st\":{\"state\":%d,\"msg\":\"%s\",\"pos\":%.2f,\"vel\":%.1f,\"tgt\":%.2f,\"u\":%.3f,"
                 "\"hold\":%d,\"prog\":%d,\"mode\":%d,\"tuned\":%d,\"cal\":%ld,\"cpr\":%.1f,"
                 "\"m\":{\"id\":%lu,\"from\":%.2f,\"to\":%.2f,\"os\":%.2f,\"ts\":%.0f,\"fe\":%.2f},"
-                "\"man\":%d,\"manU\":%.3f,\"ina\":%d,\"mA\":%.1f,\"V\":%.2f,\"up\":%lu,\"rst\":%d,\"mi\":%d,\"all\":[%d,%d],\"run\":%d,"
+                "\"man\":%d,\"manU\":%.3f,\"ina\":%d,\"mA\":%.1f,\"V\":%.2f,\"up\":%lu,\"rst\":%d,\"mi\":%d,\"all\":[%d,%d],\"run\":%d,\"known\":%d,"
                 "\"lim\":{\"pin\":%d,\"en\":%d,\"inv\":%d,\"lv\":%d,\"hit\":%d,\"dir\":%d,"
                 "\"homed\":%d,\"hs\":%d,\"sv\":%d,\"span\":%.2f,\"auto\":%d}}}",
                 (int)st.state, msg, st.pos, st.vel, st.target, st.u, st.holding ? 1 : 0, st.tuneProgress,
                 prof ? 1 : 0, tuned ? 1 : 0, (long)st.calCounts, cpr, (unsigned long)m.id, m.from, m.to, m.overshoot, m.settleMs, m.finalErr,
                 manOn[mi] ? 1 : 0, (float)manU[mi], inaOk ? 1 : 0, (float)inaMA, (float)inaV, (unsigned long)(millis() / 1000), rstReason,
-                mi, other[0], other[1], runMask(),
+                mi, other[0], other[1], runMask(), known,
                 limCfg[mi].pin, limCfg[mi].en, limCfg[mi].inv, (int)limRawLv[mi], lHit ? 1 : 0, lDir,
                 hHomed, hStage, hValid, hSpan, homeCfg[mi].autoHome);
   RQ.send(200, "application/json", jbuf);
@@ -500,6 +510,7 @@ static void handleEstop() {
 
 static void handleCmd() {
   const int mi = motorArg();
+  if (!RQ.cloud) remMove[mi] = false;     // lệnh tại chỗ -> thôi canh mất mạng cho trục này
   Controller& c = ctrl[mi];
   bool zero = false;
   if (RQ.hasArg("man")) {               // chạy tay: man=-1..1&s=<mã phiên>[&start=1], man=off để dừng
@@ -538,7 +549,7 @@ static void handleCmd() {
   if (RQ.hasArg("recal")) { float v = RQ.arg("recal").toFloat(); if (v >= 20.f && v <= 1e7f) { trk[mi].setEnabled(false, c); c.rescaleCpr(v); } }   // hiệu chỉnh theo góc đo thực tế
   if (RQ.hasArg("home")) { trk[mi].setEnabled(false, c); c.startHome(RQ.arg("home") == "2"); }   // home=2: dò 2 công tắc, home=1: về gốc
   if (RQ.hasArg("zero")) zero = true;
-  if (zero) { encoderReset(mi); c.onZero(); }
+  if (zero) { encoderReset(mi); c.onZero(); posKnown[mi] = true; }
   UNLOCK();
   RQ.send(200, "application/json", "{\"ok\":1}");
 }
@@ -855,6 +866,7 @@ static void handlePins() {
 
 static void handlePumpCmd() {
   if (RQ.hasArg("on")) {
+    if (!RQ.cloud) remPump = false;
     pumpSet(RQ.arg("on") == "1");
     Serial.printf("Bơm: %s\n", pumpOn ? "BẬT" : "TẮT");
   }
@@ -945,37 +957,148 @@ static String urlDecode(const String& s) {
   return o;
 }
 
+// Tách "<đường dẫn>?<tham số>" vào RQ.k / RQ.v, trả về đường dẫn
+static String parseUrl(const String& url) {
+  const int q = url.indexOf('?');
+  RQ.n = 0;
+  if (q < 0) return url;
+  String qs = url.substring(q + 1);
+  int st = 0;
+  while (st < (int)qs.length() && RQ.n < Req::NMAX) {
+    int amp = qs.indexOf('&', st);
+    if (amp < 0) amp = qs.length();
+    String kv = qs.substring(st, amp);
+    int eq = kv.indexOf('=');
+    if (kv.length()) {
+      RQ.k[RQ.n] = urlDecode(eq < 0 ? kv : kv.substring(0, eq));
+      RQ.v[RQ.n] = eq < 0 ? String() : urlDecode(kv.substring(eq + 1));
+      RQ.n++;
+    }
+    st = amp + 1;
+  }
+  return url.substring(0, q);
+}
+
+static void runRoute(const String& path) {
+  for (const Route& r : ROUTES) if (path == r.path) { r.fn(); return; }
+  RQ.send(404, "text/plain", "404");
+}
+
 static void handleUsbRequest(const String& line) {   // line = "#<id> <đường dẫn>?<tham số>"
   int sp = line.indexOf(' ');
   if (sp < 0) return;
   RQ.id = (uint32_t)strtoul(line.c_str() + 1, nullptr, 10);
   String url = line.substring(sp + 1);
   url.trim();
-  int q = url.indexOf('?');
-  String path = q < 0 ? url : url.substring(0, q);
-  RQ.n = 0;
-  if (q >= 0) {
-    String qs = url.substring(q + 1);
-    int st = 0;
-    while (st < (int)qs.length() && RQ.n < Req::NMAX) {
-      int amp = qs.indexOf('&', st);
-      if (amp < 0) amp = qs.length();
-      String kv = qs.substring(st, amp);
-      int eq = kv.indexOf('=');
-      if (kv.length()) {
-        RQ.k[RQ.n] = urlDecode(eq < 0 ? kv : kv.substring(0, eq));
-        RQ.v[RQ.n] = eq < 0 ? String() : urlDecode(kv.substring(eq + 1));
-        RQ.n++;
-      }
-      st = amp + 1;
-    }
-  }
+  String path = parseUrl(url);
   usbLast = millis();
   RQ.usb = true;
-  bool found = false;
-  for (const Route& r : ROUTES) if (path == r.path) { r.fn(); found = true; break; }
-  if (!found) RQ.send(404, "text/plain", "404");
+  runRoute(path);
   RQ.usb = false;
+}
+
+// ------------------------- Yêu cầu từ xa qua Internet (cloud.h, lọc bằng remote_gate.h) -------------------------
+static const uint32_t REM_LOST_MS = 6000;        // máy điều khiển im lặng quá mức này khi trục đang quay -> dừng trục đó
+static const uint32_t REM_PUMP_LOST_MS = 15000;  // tương tự với bơm
+static const int REM_STALE_MS = 5000;            // lệnh bấm từ hơn 5 s trước (kẹt mạng) -> bỏ
+static char remCid[16] = "";                     // máy vừa điều khiển
+static uint32_t remHeard = 0;                    // lần cuối nghe thấy máy đó
+static uint32_t remT[MOTOR_N] = {0, 0};
+
+// Lệnh CTRL có được chạy không. Trả nullptr nếu được, ngược lại là lý do để hiện cho người bấm.
+static const char* remoteCheck(const String& path, char* buf, size_t nb) {
+  if (path == "/pumpcmd") return nullptr;
+  const bool all = path == "/ldrcmd" && RQ.hasArg("all");
+  const int m0 = all ? 0 : motorArg(), m1 = all ? MOTOR_N - 1 : m0;
+  for (int m = m0; m <= m1; m++) {
+    LOCK();
+    const CtrlStatus st = ctrl[m].status();
+    const bool homing = ctrl[m].homeStage() != 0, known = angleKnown(m);
+    const TrackParams tp = trk[m].params();
+    UNLOCK();
+    const float lo = cloudLo(m), hi = cloudHi(m);
+    if (manOn[m] || homing || st.state == CtrlState::TUNE || st.state == CtrlState::CAL) {
+      snprintf(buf, nb, "Động cơ %d đang được thao tác tại chỗ", m + 1); return buf;
+    }
+    if (st.state == CtrlState::FAULT) { snprintf(buf, nb, "Động cơ %d đang báo lỗi, cần kiểm tra tại chỗ", m + 1); return buf; }
+    if (!known) { snprintf(buf, nb, "Động cơ %d chưa biết góc thật từ lúc bật nguồn, cần về gốc hoặc đặt 0 tại chỗ", m + 1); return buf; }
+    if (path == "/ldrcmd") {
+      if (!tp.useLimits || tp.minDeg < lo || tp.maxDeg > hi) {
+        snprintf(buf, nb, "Giới hạn bám sáng trục %d phải nằm trong %.0f đến %.0f độ, sửa ở trang Bám sáng khi ở nhà", m + 1, lo, hi); return buf;
+      }
+      continue;
+    }
+    float a;
+    const bool jog = RQ.hasArg("jog");
+    if (!remoteAngle(RQ.arg(jog ? "jog" : "target").c_str(), a)) return "Góc không hợp lệ";
+    if (jog) a += st.state == CtrlState::RUN ? st.target : st.pos;   // giống Controller::jog
+    if (!(a >= lo && a <= hi)) { snprintf(buf, nb, "Góc %.1f nằm ngoài vùng cho phép từ xa (%.0f đến %.0f độ)", a, lo, hi); return buf; }
+  }
+  return nullptr;
+}
+
+static void handleCloudRequest(const CloudReq& q) {
+  char* p;
+  RQ.id = (uint32_t)strtoul(q.line, &p, 10);
+  const uint32_t sent = (uint32_t)strtoul(p, &p, 10);
+  if (*p != ' ' || p[1] != '/') return;
+  strlcpy(RQ.cid, q.cid, sizeof(RQ.cid));
+  if (!strcmp(q.cid, remCid)) remHeard = millis();
+  String path = parseUrl(String(p + 1));
+  const char *k[Req::NMAX], *v[Req::NMAX];
+  for (int i = 0; i < RQ.n; i++) { k[i] = RQ.k[i].c_str(); v[i] = RQ.v[i].c_str(); }
+  const RemoteAccess ac = remoteAccess(path.c_str(), k, v, RQ.n);
+  const char* no = nullptr;
+  char why[170];
+  RQ.usb = RQ.cloud = true;
+  if (ac == RemoteAccess::DENY) no = "Mục này chỉ làm được khi dùng WiFi nhà";
+  else if (ac != RemoteAccess::READ && !q.ctl) no = "Tài khoản này chỉ được xem";
+  else if (ac == RemoteAccess::CTRL) {
+    if (otaBusy) no = "ESP32 đang nạp code";
+    else if (!cloudCtl()) no = "Điều khiển từ xa đang tắt. Bật ở trang Giám sát từ xa khi ở nhà";
+    else if (!remoteFresh(millis(), sent, REM_STALE_MS)) no = "Mạng chậm, lệnh đến trễ nên đã bỏ. Bấm lại";
+    else no = remoteCheck(path, why, sizeof(why));
+  }
+  if (no) {
+    char b[220];
+    snprintf(b, sizeof(b), "{\"ok\":0,\"err\":\"%s\"}", no);
+    RQ.send(403, "application/json", b);
+  } else {
+    if (ac == RemoteAccess::CTRL) {
+      strlcpy(remCid, q.cid, sizeof(remCid));
+      remHeard = millis();
+      if (path == "/cmd") {
+        const int m = motorArg();
+        LOCK(); trk[m].setEnabled(false, ctrl[m]); UNLOCK();
+        remMove[m] = true;
+        remT[m] = millis();
+      } else if (path == "/pumpcmd") remPump = true;
+      Serial.printf("[Từ xa] %s\n", p + 1);
+    }
+    runRoute(path);
+  }
+  RQ.usb = RQ.cloud = false;
+}
+
+// Người điều khiển từ xa mất mạng / tắt trang khi trục đang quay hoặc bơm đang chạy -> tự dừng.
+// Bám sáng thì KHÔNG dừng: nó tự chạy cả ngày trong giới hạn góc của nó.
+static void cloudTick() {
+  const uint32_t lost = millis() - remHeard;
+  for (int m = 0; m < MOTOR_N; m++) {
+    if (!remMove[m] || millis() - remT[m] < 500) continue;
+    LOCK();
+    const CtrlStatus st = ctrl[m].status();
+    const bool moving = st.state == CtrlState::RUN && !st.holding && !trk[m].status().on;
+    if (!moving) remMove[m] = false;
+    else if (lost > REM_LOST_MS) {
+      ctrl[m].stop();
+      remMove[m] = false;
+      Serial.printf("[Từ xa] Mất liên lạc -> dừng động cơ %d\n", m + 1);
+    }
+    UNLOCK();
+  }
+  if (remPump && !pumpOn) remPump = false;
+  if (remPump && lost > REM_PUMP_LOST_MS) { pumpSet(false); remPump = false; Serial.println("[Từ xa] Mất liên lạc -> tắt bơm"); }
 }
 
 // ------------------------- Lệnh qua Serial (như project cũ) -------------------------
@@ -1002,7 +1125,7 @@ static void serialCommand(String s) {
   Controller& ctrl = ::ctrl[serM];
   LOCK();
   if (s == "stop") ctrl.stop();
-  else if (s == "zero") { encoderReset(serM); ctrl.onZero(); }
+  else if (s == "zero") { encoderReset(serM); ctrl.onZero(); posKnown[serM] = true; }
   else if (s == "pid") ctrl.setMode(false);
   else if (s == "profile") ctrl.setMode(true);
   else if (s.startsWith("tune")) ctrl.startTune(s.length() > 4 ? (uint8_t)s.substring(4).toInt() : 1);
@@ -1118,8 +1241,10 @@ void setup() {
   }
 
   wifiBegin();
+  cloudBegin();
   for (const Route& r : ROUTES) server.on(r.path, r.fn);   // cùng bảng đường dẫn cho WiFi và USB
   wifiRoutes(server);
+  cloudRoutes(server);
   otaRoutes(server, otaStop, otaFail);
   server.onNotFound([] { server.send(404, "text/plain", "404"); });
   server.begin();
@@ -1128,6 +1253,8 @@ void setup() {
 void loop() {
   server.handleClient();
   wifiLoop();
+  cloudLoop(handleCloudRequest);
+  cloudTick();
   otaLoop();
   handleSerial();
 

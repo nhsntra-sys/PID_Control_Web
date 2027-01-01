@@ -137,6 +137,9 @@ def nap_wifi(ip, pw):
                              data, timeout=30)
             if st == 200:
                 break
+            if "Size" in msg or "Space" in msg:    # bảng chia flash cũ (1,25 MB), chỉ cáp USB mới đổi được
+                raise NapLoi("Bản mới lớn hơn vùng code cũ trên ESP32. Cắm cáp USB và chạy  NAP_CODE.bat usb  một lần, "
+                             "từ lần sau lại nạp qua WiFi được. ESP32 vẫn giữ code cũ.")
             loi = "ESP32 báo: %s" % (msg or st)
         except (OSError, http.client.HTTPException) as e:
             print()

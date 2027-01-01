@@ -164,6 +164,21 @@ Mở bằng nút **Bám sáng (LDR) →** ở góc trên trang PID, hoặc nút 
 - Dưới 50 W/m² không tính PR. Ắc quy gần đầy thì bộ sạc giảm công suất nên PR tụt dù hệ thống không lỗi.
 - Không gắn cảm biến thì các phần khác vẫn chạy bình thường. INA mất tín hiệu thì ESP32 tự dò lại mỗi 2 giây, không cần khởi động lại; lúc mất và lúc có lại ghi ở trang Nhật ký.
 
+## 7c. Giám sát và điều khiển từ xa (4G / mạng khác)
+ESP32 vào WiFi nhà rồi tự nối ra máy chủ MQTT miễn phí (EMQX Serverless). Không cần máy tính bật, không mở cổng router, không cần tên miền.
+
+1. Tạo tài khoản ở https://www.emqx.com/en/cloud/serverless-mqtt, tạo deployment gói **Serverless**, Spend Limit để **0** (không cần thẻ).
+2. Trong deployment đó, mục Authentication, thêm 2 tài khoản: một cho ESP32, một cho người xem. Mật khẩu dài, khác nhau.
+3. Ở nhà, mở `http://<IP ESP32>/cloud`, điền Address và tài khoản của ESP32, bật giám sát từ xa.
+4. Từ mạng bất kỳ, mở trang `docs/index.html` (bật GitHub Pages: Settings → Pages → nhánh `main`, thư mục `/docs`), đăng nhập bằng tài khoản người xem.
+
+- Miễn phí mỗi tháng 1 triệu phút kết nối + 1 GB. Trang mở liên tục tốn ước tính 2,4 KB/giây (cả gửi và nhận), tức khoảng 110 giờ xem/tháng. Hết hạn mức thì máy chủ tạm dừng, không bị tính tiền; sang tháng vào trang EMQX bấm chạy lại. 30 ngày không có thiết bị nào nối thì EMQX tự tắt deployment.
+- **Điều khiển từ xa mặc định TẮT.** Bật ở `/cloud` sau khi đã hiệu chỉnh góc và gắn công tắc hành trình. Khi tắt vẫn xem và bấm dừng được.
+- Từ xa chỉ làm được: đặt góc, nhích góc, bật/tắt bám sáng, bật/tắt bơm, dừng. Auto-tune, chạy tay, đặt lại 0°, đổi thông số, WiFi, nạp code chỉ làm được ở nhà (`include/remote_gate.h`).
+- Góc bị chặn theo giới hạn ở `/cloud`. Sau mỗi lần bật nguồn phải về gốc hoặc "Đặt vị trí = 0" tại chỗ thì từ xa mới quay được.
+- Đang quay theo lệnh từ xa mà mất liên lạc 6 giây thì động cơ tự dừng, bơm thì 15 giây. Bám sáng vẫn chạy tiếp trong giới hạn của nó.
+- Muốn có tài khoản chỉ xem: trong EMQX, cấm tài khoản đó publish vào `trk/c/#`.
+
 ## 8. Lệnh Serial (vẫn dùng được như cũ)
 
 `90` (nhập góc) · `cal` → quay trục → `calok 3` (đã quay 3 vòng) · `calcancel` · `tune` / `tune0` / `tune2` · `stop` · `zero` · `pid` / `profile` · `p` (in thông số)

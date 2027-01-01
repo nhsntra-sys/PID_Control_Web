@@ -120,6 +120,7 @@ setInterval(function(){ESrun(0)},400)</script>
   <a class="nav" href="/ldr"><svg class="i"><use href="#i-sun"/></svg>Bám sáng</a>
   <a class="nav" href="/enc"><svg class="i"><use href="#i-waves"/></svg>Encoder</a>
   <a class="nav" href="/wifi"><svg class="i"><use href="#i-wifi"/></svg>WiFi</a>
+  <a class="nav" href="/cloud"><svg class="i"><use href="#i-wifi"/></svg>Từ xa</a>
  </nav>
  <div class="scroll">
  <!-- ======== TỔNG QUAN ======== -->
@@ -206,7 +207,7 @@ setInterval(function(){ESrun(0)},400)</script>
      <div class="it"><svg class="i"><use href="#i-sprout"/></svg><div><span class="c">Ngõ DO</span><b id="pDo">–</b></div></div></div>
     <i class="pbar" style="margin:14px 0 0"><u data-w="soil"></u></i>
     <div class="acts"><button class="btn p" style="flex:1" onclick="pump(1)"><svg class="i"><use href="#i-power"/></svg>Bật bơm</button><button class="btn" style="flex:1" onclick="pump(0)">Tắt bơm</button></div></div>
-   <div class="card"><h3>Trang kỹ thuật</h3><div class="mini"><a class="btn" href="/pid">PID, chạy tay</a><a class="btn" href="/ldr">Bám sáng</a><a class="btn" href="/enc">Encoder</a><a class="btn" href="/wifi">WiFi</a></div></div>
+   <div class="card"><h3>Trang kỹ thuật</h3><div class="mini"><a class="btn" href="/pid">PID, chạy tay</a><a class="btn" href="/ldr">Bám sáng</a><a class="btn" href="/enc">Encoder</a><a class="btn" href="/wifi">WiFi</a><a class="btn" href="/cloud">Giám sát từ xa</a></div></div>
   </div></div>
  </div>
  <!-- ======== PHÂN TÍCH ======== -->

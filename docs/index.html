@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="vi"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>UTE-SolarGreen từ xa</title>
+<!--
+  Giám sát + điều khiển tracker từ mạng khác / 4G. Trang này chỉ là cầu nối: đăng nhập vào máy chủ MQTT (EMQX),
+  tải giao diện từ chính ESP32 rồi chuyển mọi yêu cầu của giao diện đó qua MQTT. Cách truyền: xem include/cloud.h.
+  Không có tài khoản, mật khẩu hay địa chỉ máy chủ nào trong file này.
+-->
+<style>
+:root{--g:linear-gradient(90deg,#3e27bd,#e8215c);--ink:#1b1340;--mut:#5d6379;--line:#dcdfec;--bad:#c01c45}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{font:15px/1.5 system-ui,"Segoe UI",sans-serif;color:var(--ink);background:#f4f5fa;display:flex;flex-direction:column}
+button,input{font:inherit}button{cursor:pointer}:focus-visible{outline:3px solid #8a5cf0;outline-offset:2px}
+#login{margin:auto;width:min(400px,calc(100vw - 32px));background:#fff;border-radius:16px;padding:24px;box-shadow:0 4px 24px #1b134014}
+h1{font-size:21px;margin:0 0 4px}#login p{margin:0 0 12px;color:var(--mut)}
+label{display:block;font-weight:500;margin:12px 0 4px}label.c{display:flex;gap:8px;align-items:center;font-weight:400}label.c input{width:18px;height:18px}
+input.f{width:100%;min-height:46px;padding:0 12px;border:1px solid var(--line);border-radius:10px;font-size:16px}
+.p{background:#5a2bb8;color:#fff;border:0;border-radius:10px;min-height:46px;padding:0 20px;font-weight:600}
+#login .p{width:100%;margin-top:16px}#err{color:var(--bad);min-height:22px;margin-top:10px}
+#bar{display:none;align-items:center;gap:4px 10px;flex-wrap:wrap;background:#1b1340;color:#fff;padding:4px 12px;font-size:14px}
+#bar i{width:10px;height:10px;border-radius:50%;background:#ff5c7a;flex:none}#bar i.on{background:#3ddc97}
+#bar span{flex:1;min-width:120px}#bar button{background:none;border:0;color:#d9d3f2;min-height:40px;padding:0 9px;border-radius:8px}#bar button.on{background:#ffffff26;color:#fff}
+#v{flex:1;display:none;position:relative}#v iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+#ov{position:absolute;inset:0;background:#f4f5faf2;display:none;align-items:center;justify-content:center;text-align:center;padding:24px;z-index:2}#ov div{max-width:380px}#ov .p{margin-top:14px}
+#toast{pointer-events:none;position:fixed;left:50%;top:2px;transform:translateX(-50%);background:var(--bad);color:#fff;border-radius:12px;padding:11px 18px;max-width:calc(100vw - 32px);width:max-content;display:none;z-index:9}
+@media(max-width:600px){#bar{gap:2px;padding:2px 8px}#bar span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}#bar i{margin-right:4px}#bar #out{margin-left:auto}}/* điện thoại: chỉ còn chấm xanh / đỏ, mất mạng thì có lớp báo che giữa trang */
+</style></head><body>
+<form id="login"><h1>UTE-SolarGreen từ xa</h1><p>Xem và điều khiển tracker từ bất kỳ mạng nào.</p>
+ <label for="h">Địa chỉ máy chủ</label><input class="f" id="h" placeholder="xxxx.emqxsl.com" autocapitalize="off" autocorrect="off" spellcheck="false" required>
+ <label for="u">Tên đăng nhập</label><input class="f" id="u" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" required>
+ <label for="p">Mật khẩu</label><input class="f" id="p" type="password" autocomplete="current-password" required>
+ <label class="c"><input type="checkbox" id="k"> Nhớ đăng nhập trên máy này</label>
+ <button class="p" id="go">Đăng nhập</button><div id="err" role="alert"></div></form>
+<div id="bar"><i id="dot"></i><span id="st" role="status"></span><button data-p="/">Tổng quan</button><button data-p="/ldr">Bám sáng</button><button data-p="/pump">Tưới cây</button><button id="out">Thoát</button></div>
+<div id="v"><iframe id="fr" title="Giao diện ESP32"></iframe><div id="ov"><div><span id="ovT"></span><br><button class="p" id="ovB">Tiếp tục</button></div></div></div>
+<div id="toast" role="alert"></div>
+<script>
+const $=i=>document.getElementById(i),E=new TextEncoder(),D=new TextDecoder();
+const KEY='trk-login',IDLE=10*60e3,HIDE=20e3,CID=Array.from(crypto.getRandomValues(new Uint8Array(10)),b=>'abcdefghijkmnpqrstuvwxyz23456789'[b%32]||'z').join('');
+let L=null,ws=null,up=false,esp=null,cur='/',shown='',paused=false,tries=0,rt=0,nid=1,clk=null,buf=new Uint8Array(0),hideT=0,lastAct=Date.now(),fast=false;
+const wait=new Map(),cache=new Map();
+
+// ---------- MQTT 3.1.1 tối giản (QoS 0) trên WebSocket ----------
+const str=s=>{const b=E.encode(s);return[b.length>>8,b.length&255,...b]};
+function pkt(h,body){let n=body.length,l=[];do{let b=n%128;n=n>>7;l.push(n?b|128:b)}while(n);const o=new Uint8Array(1+l.length+body.length);o[0]=h;o.set(l,1);o.set(body,1+l.length);return o}
+const pub=(t,s)=>ws.send(pkt(0x30,[...str(t),...E.encode(s)]));
+function connect(){
+ clearTimeout(rt);if(!L||paused)return;
+ let acked=false,w;try{w=new WebSocket('wss://'+L.h+':8084/mqtt','mqtt')}catch(e){fail('Địa chỉ máy chủ không hợp lệ');return}
+ ws=w;w.binaryType='arraybuffer';buf=new Uint8Array(0);
+ const to=setTimeout(()=>w.close(),12000);
+ w.onopen=()=>w.send(pkt(0x10,[...str('MQTT'),4,0xC2,0,30,...str('web-'+CID),...str(L.u),...str(L.p)]));
+ w.onmessage=e=>{if(w!==ws)return;const a=new Uint8Array(e.data),n=new Uint8Array(buf.length+a.length);n.set(buf);n.set(a,buf.length);buf=n;
+  for(;;){let i=1,len=0,m=1,b;do{if(i>=buf.length)return;b=buf[i++];len+=(b&127)*m;m*=128}while(b&128);if(buf.length<i+len)return;
+   const h=buf[0],d=buf.slice(i,i+len);buf=buf.slice(i+len);
+   if(h>>4===2){clearTimeout(to);acked=true;if(d[1]){const c=d[1];L=null;w.close();fail(c===4||c===5?'Sai tên đăng nhập hoặc mật khẩu':'Máy chủ từ chối kết nối (mã '+c+')');return}
+    tries=0;up=true;w.send(pkt(0x82,[0,1,...str('trk/r/'+CID),0,...str('trk/b/'+CID+'/+'),0,...str('trk/st'),0]));save();view(true);bar()}
+   else if(h>>4===3){const tl=d[0]<<8|d[1];onPub(D.decode(d.subarray(2,2+tl)),d.subarray(2+tl+(h&6?2:0)))}}};
+ w.onclose=()=>{clearTimeout(to);if(w!==ws)return;ws=null;up=false;esp=null;for(const r of[...wait.values()])r.no(new TypeError('Mất kết nối'));
+  if(!L||paused)return bar();
+  if($('v').style.display!=='block'&&!acked){L=null;fail('Không nối được máy chủ. Kiểm tra địa chỉ và mạng của máy này.');return}
+  bar();rt=setTimeout(connect,Math.min(15000,1000*2**tries++))}}
+setInterval(()=>{if(up)ws.send(new Uint8Array([0xC0,0]))},20000);
+function fail(t){view(false);$('err').textContent=t;$('go').disabled=false}
+
+// ---------- hỏi đáp với ESP32 ----------
+function onPub(t,d){
+ if(t==='trk/st'){let s;try{s=JSON.parse(D.decode(d))}catch(e){return}const was=esp&&esp.on;esp=s;bar();if(s.on&&(!was||shown!==cur+s.sha))load();return}
+ if(t.startsWith('trk/b/')){const r=wait.get(+t.split('/')[3]);if(r)r.ok(200,D.decode(d));return}
+ const k=d.indexOf(10);if(k<0)return;const[id,code,ms]=D.decode(d.subarray(0,k)).split(' ').map(Number);clk={e:ms,p:performance.now()};
+ const r=wait.get(id);if(!r)return;if(r.page&&code===200)return;   // nội dung trang đến ngay sau ở trk/b
+ r.ok(code,D.decode(d.subarray(k+1)))}
+const espNow=()=>clk?(clk.e+performance.now()-clk.p>>>0):0;
+function ask(url,ctl,ms){return new Promise((res,rej)=>{
+ if(!up||!esp||!esp.on)return rej(new TypeError('ESP32 chưa nối'));
+ const id=nid++,end=()=>{clearTimeout(to);wait.delete(id)},to=setTimeout(()=>{end();rej(new TypeError('ESP32 không trả lời'))},ms||8000);
+ wait.set(id,{page:/^\/(ldr|pump)?$/.test(url),ok:(c,b)=>{end();res({c,b})},no:e=>{end();rej(e)}});
+ pub('trk/'+(ctl?'c':'q')+'/'+CID,id+' '+espNow()+' '+url)})}
+const CTL=/^\/(cmd|ldrcmd|pumpcmd|estop)\b/;
+// Giao diện của ESP32 hỏi rất dày (0,6 giây/lần). Từ xa: cùng một câu hỏi trong 1,8 giây (0,8 giây khi trục đang quay) dùng lại câu trả lời cũ.
+window.cloudFetch=async(url,opt)=>{url=String(url);const sig=opt&&opt.signal,ctl=CTL.test(url);
+ let p;const c=cache.get(url);
+ if(ctl){cache.clear();p=ask(url,true)}
+ else if(c&&(c.busy||Date.now()-c.t<(fast?800:1800)))p=c.p;
+ else{p=ask(url,false);const o={p,t:Date.now(),busy:true};cache.set(url,o);p.then(r=>{o.busy=false;o.t=Date.now();const m=/"run":(\d)/.exec(r.b);if(m)fast=m[1]!=='0'},()=>cache.delete(url))}
+ if(sig)p=Promise.race([p,new Promise((_,no)=>{const a=()=>no(new DOMException('Aborted','AbortError'));sig.aborted?a():sig.addEventListener('abort',a)})]);
+ let r;try{r=await p}catch(e){if(ctl)toast(url.startsWith('/estop')||/stop|=0/.test(url)?'CHƯA gửi được lệnh dừng. ESP32 tự dừng trục đang quay nếu mất liên lạc 6 giây.':'Chưa gửi được lệnh, mạng đang chập chờn');throw e}
+ if(r.c===403){let t='Không làm được từ xa';try{t=JSON.parse(r.b).err}catch(e){}toast(t);throw new TypeError(t)}   // giao diện coi như lệnh không đi
+ return new Response(r.b,{status:r.c,headers:{'Content-Type':'application/json'}})};
+
+// ---------- tải giao diện từ ESP32, nhớ lại theo bản code để lần sau mở nhanh và đỡ tốn lưu lượng ----------
+const SHIM='<script>window.fetch=(u,o)=>parent.cloudFetch(u,o);document.addEventListener("click",e=>{const a=e.target.closest&&e.target.closest("a[href]");if(!a)return;const h=a.getAttribute("href");if(h[0]==="/"){e.preventDefault();parent.nav(h)}},true);for(const t of["pointerdown","keydown","wheel","touchmove"])addEventListener(t,()=>parent.act(),{passive:true})<\/script>';
+async function load(){const path=cur,sha=esp.sha,ck='trk-page'+path;let h=null;
+ try{const c=JSON.parse(localStorage.getItem(ck));if(c&&c.sha===sha)h=c.h}catch(e){}
+ for(let i=0;!h&&i<4;i++){try{const r=await ask(path,false,20000);if(r.c===200)h=r.b}catch(e){if(!up||!esp||!esp.on)return}}
+ if(path!==cur)return;if(!h){toast('Chưa tải được giao diện từ ESP32, thử mở lại');return}
+ try{localStorage.setItem(ck,JSON.stringify({sha,h}))}catch(e){}
+ shown=path+sha;$('fr').srcdoc=h.replace(/<head>/i,()=>'<head>'+SHIM);bar()}
+window.nav=p=>{p=p.split(/[?#]/)[0];if(!['/','/ldr','/pump'].includes(p)){toast('Trang này chỉ mở được khi dùng WiFi nhà');return}cur=p;bar();if(esp&&esp.on)load()};
+
+// ---------- giao diện của trang này ----------
+let tt;function toast(t){$('toast').textContent=t;$('toast').style.display='block';clearTimeout(tt);tt=setTimeout(()=>$('toast').style.display='none',5000)}
+function view(on){$('login').style.display=on?'none':'';$('bar').style.display=on?'flex':'none';$('v').style.display=on?'block':'none'}
+function bar(){const on=up&&esp&&esp.on;$('dot').className=on?'on':'';
+ $('st').textContent=on?(esp.ctl?'Đã nối, điều khiển được':'Đã nối, chỉ xem và dừng'):!up?'Đang nối máy chủ…':esp?'ESP32 đang mất mạng hoặc mất điện':'Đang chờ ESP32…';
+ document.querySelectorAll('#bar [data-p]').forEach(b=>b.classList.toggle('on',b.dataset.p===cur));
+ const o=paused?'Đã tạm dừng để tiết kiệm lưu lượng.':shown?'':on?'Đang tải giao diện…':$('st').textContent;
+ $('ov').style.display=o||!on?'flex':'none';$('ovT').textContent=o||$('st').textContent+(up?'. Số liệu trên trang là số cũ.':'');$('ovB').style.display=paused?'':'none'}
+function save(){if(!L)return;try{const o={h:L.h,u:L.u};if($('k').checked)o.p=L.p;localStorage.setItem(KEY,JSON.stringify(o))}catch(e){}}
+function pause(){if(!L||paused)return;paused=true;clearTimeout(rt);if(ws)ws.close();bar()}
+function resume(){if(!paused)return;paused=false;tries=0;lastAct=Date.now();bar();connect()}
+window.act=()=>{lastAct=Date.now()};for(const t of['pointerdown','keydown'])addEventListener(t,act);
+setInterval(()=>{if(Date.now()-lastAct>IDLE)pause()},5000);
+document.addEventListener('visibilitychange',()=>{clearTimeout(hideT);if(document.hidden)hideT=setTimeout(pause,HIDE);else resume()});
+$('ovB').onclick=resume;
+document.querySelectorAll('#bar [data-p]').forEach(b=>b.onclick=()=>nav(b.dataset.p));
+$('login').onsubmit=e=>{e.preventDefault();$('err').textContent='';$('go').disabled=true;lastAct=Date.now();
+ L={h:$('h').value.trim().replace(/^[a-z]+:\/\//,'').replace(/[:\/].*$/,''),u:$('u').value.trim(),p:$('p').value};tries=0;connect()};
+$('out').onclick=()=>{L=null;if(ws)ws.close();try{localStorage.removeItem(KEY)}catch(e){}location.reload()};
+try{const o=JSON.parse(localStorage.getItem(KEY));if(o){$('h').value=o.h;$('u').value=o.u;if(o.p){$('p').value=o.p;$('k').checked=true;$('login').requestSubmit()}}}catch(e){}
+</script></body></html>

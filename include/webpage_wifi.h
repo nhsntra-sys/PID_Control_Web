@@ -60,7 +60,7 @@ body{font-family:Outfit,system-ui,"Segoe UI",sans-serif}.card,.tile{border:0;bor
 header{background:var(--g);color:#fff;border-radius:14px;padding:12px 16px}header .conn{color:#fff}header .dot{box-shadow:0 0 0 2px #fff}header a.nav{background:#ffffff2e;border-color:transparent;color:#fff}header a.nav:hover{border-color:#fff}
 button.pri{background:var(--g);background-origin:border-box;border-color:transparent}
 </style></head><body><div class="wrap">
-<header><h1>Kết nối WiFi</h1><div class="navs"><a class="nav" href="/">← Giao diện chính</a><a class="nav" href="/pid">Trang PID</a><a class="nav" href="/ldr">Bám sáng (LDR)</a></div></header>
+<header><h1>Kết nối WiFi</h1><div class="navs"><a class="nav" href="/">← Giao diện chính</a><a class="nav" href="/pid">Trang PID</a><a class="nav" href="/ldr">Bám sáng (LDR)</a><a class="nav" href="/cloud">Giám sát từ xa</a></div></header>
 <div class="grid">
 <div class="col">
  <div class="card" id="cdSt"><h2>Trạng thái</h2>
