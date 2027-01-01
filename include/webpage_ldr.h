@@ -106,6 +106,14 @@ body{font-family:Outfit,system-ui,"Segoe UI",sans-serif}.card,.tile{border:0;bor
 header{background:var(--g);color:#fff;border-radius:14px;padding:12px 16px}header .conn{color:#fff}header .dot{box-shadow:0 0 0 2px #fff}header a.nav{background:#ffffff2e;border-color:transparent;color:#fff}header a.nav:hover{border-color:#fff}
 button.pri{background:var(--g);background-origin:border-box;border-color:transparent}
 </style></head><body><div class="wrap">
+<div id="ES" style="display:none;position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:9999"><button id="ESb" onclick="ESgo()" style="width:min(58vw,230px);height:min(58vw,230px);border-radius:50%;border:6px solid #fff;background:#d60f3c;color:#fff;font:700 36px/1.15 system-ui,sans-serif;box-shadow:0 8px 40px rgba(0,0,0,.5);cursor:pointer;opacity:.94;padding:0">NGẮT<br><span id="ESs" style="font-size:15px;font-weight:500">motor đang quay</span></button></div>
+<script>/* Nút NGẮT to giữa màn hình: hiện khi ESP32 báo có motor đang quay (run != 0) hoặc vừa gửi lệnh quay; bấm -> /estop ngắt cả 2 motor */
+var ESt=0,ESk=0;function ESrun(n){if(n)ESt=Date.now();document.getElementById('ES').style.display=Date.now()-ESt<1500?'block':'none'}
+function ESgo(){var s=document.getElementById('ESs'),k=++ESk,f=function(){return fetch('/estop').then(function(r){return r.json()})};s.textContent='đang ngắt…';
+ f().then(function(){if(k==ESk)s.textContent='đã ngắt cả 2 motor'}).catch(function(){if(k==ESk)s.textContent='CHƯA ngắt được, bấm lại'});setTimeout(function(){f().catch(function(){})},300);
+ setTimeout(function(){if(k==ESk)s.textContent='motor đang quay'},2500)}
+setInterval(function(){ESrun(0)},400)</script>
+
 <header><h1>Bám sáng · LDR</h1><div class="seg axsel" id="segAx"><button data-v="0" onclick="setAx(0)">Trục 1 · động cơ 1<small id="as0"></small></button><button data-v="1" onclick="setAx(1)">Trục 2 · động cơ 2<small id="as1"></small></button></div><span id="badge" class="badge">…</span>
 <span class="conn"><span id="dot" class="dot"></span><span id="connT">Đang kết nối</span></span>
 <a class="nav" href="/wifi">WiFi</a><a class="nav" href="/pump">Tưới cây</a><a class="nav" href="/enc">Encoder</a><a class="nav" href="/">← Giao diện chính</a><a class="nav" href="/pid">Trang PID</a></header>
@@ -185,7 +193,7 @@ let AX=0;try{AX=+(localStorage.getItem('ax')||0)===1?1:0}catch(_){}   // trục 
 let T=[],V=[[],[],[],[]],D=[[],[]],PS=[[],[]],TG=[[],[]],win=30,paused=false,pauseEnd=0,dirty=true,hoverT=null,par=null,pins=[-1,-1,-1,-1],on=false,lastT=-1,gR=0,geo=null;
 function fmt(v,d){return (v>=0?'':'−')+Math.abs(v).toFixed(d)}
 function mq(u){return u+(u.includes('?')?'&':'?')+'m='+AX}
-function cmd(q){return fetch(mq('/cmd?'+q)).catch(()=>{})}
+function cmd(q){if(/target|jog|home/.test(q))ESrun(1);return fetch(mq('/cmd?'+q)).catch(()=>{})}
 function setAx(a){if(a===AX)return;AX=a;try{localStorage.setItem('ax',a)}catch(_){}axUI();par=null;gR=0;loadP();dirty=true}
 function axUI(){segSet('segAx',AX);$('hTrack').textContent='Chế độ bám sáng — trục '+(AX+1)+' (động cơ '+(AX+1)+')';
  $('hSet').textContent='Cài đặt bám sáng — trục '+(AX+1);$('hDiff').textContent='Trục '+(AX+1)+': chênh lệch A − B';document.title='Bám sáng trục '+(AX+1)}
@@ -280,7 +288,7 @@ async function poll(){
   if(s.t!==lastT){lastT=s.t;T.push(s.t);for(let i=0;i<N;i++)V[i].push(s.v[i]<0?NaN:s.v[i]);
    for(let k=0;k<2;k++){D[k].push(s.ax[k].d);PS[k].push(s.ax[k].pos);TG[k].push(s.ax[k].tgt)}dirty=true;
    if(T[T.length-1]-T[0]>KEEP){let k=0;const lim=T[T.length-1]-KEEP;while(T[k]<lim)k++;T.splice(0,k);for(const a of [...V,...D,...PS,...TG])a.splice(0,k)}}
-  status(s);$('dot').className='dot on';$('connT').textContent='Đã kết nối';fails=0;nextPoll(150)
+  status(s);ESrun(s.run);$('dot').className='dot on';$('connT').textContent='Đã kết nối';fails=0;nextPoll(150)
  }catch(e){fails++;if(fails>=2){$('dot').className='dot';$('connT').textContent='Mất kết nối – đang thử lại'}else $('connT').textContent='Chậm…';nextPoll(700)}}
 
 // ---- biểu đồ ----

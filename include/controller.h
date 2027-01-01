@@ -69,6 +69,7 @@ public:
   bool finishCal(float revs);           // cpr = |xung đếm được| / số vòng. false nếu quá ít xung
   void cancelCal();
   void setCpr(float cpr);               // đặt cpr (tay hoặc sau khi dò) -> cần Auto-tune lại
+  void rescaleCpr(float cpr);           // hiệu chỉnh cpr theo góc đo thực tế: co các thông số theo tỉ lệ, GIỮ kết quả Auto-tune
 
   // Gọi đều đặn ở 1 kHz. counts = số xung encoder, trả về u logic (-1..1)
   float update(int32_t counts, float dt, uint32_t nowMs);
