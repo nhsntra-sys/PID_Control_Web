@@ -1,10 +1,10 @@
 # Hướng dẫn cho nhóm
 
-Kho này giữ bản code mới nhất của ESP32. Thay đổi từng ngày ghi trong [LICH_SU_THAY_DOI.md](LICH_SU_THAY_DOI.md), cách dùng và nối dây trong [README.md](README.md), sơ đồ chân trong thư mục `docs/`.
+Kho này giữ bản code mới nhất của ESP32. Thay đổi từng ngày ghi trong [LICH_SU_THAY_DOI.md](LICH_SU_THAY_DOI.md), cách dùng và nối dây trong [README.md](README.md), sơ đồ trong thư mục `docs/`. Ảnh giao diện trong `docs/anh_giao_dien_SO_LIEU_GIA_LAP/` dùng số liệu giả lập, không phải kết quả đo.
 
 ## Lấy code
 
-- **Chỉ xem:** đăng nhập GitHub rồi mở kho này. Bấm **Commits** để xem ai sửa gì, lúc nào.
+- **Chỉ xem:** mở link kho này, không cần tài khoản. Bấm **Commits** để xem ai sửa gì, lúc nào.
 - **Tải về, không cần cài Git:** bấm **Code → Download ZIP**, rồi giải nén. Có bản mới thì tải lại.
 - **Dùng Git:** `git clone` một lần, sau đó mỗi khi cần bản mới chạy `git pull`.
 
