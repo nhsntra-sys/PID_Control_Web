@@ -275,3 +275,7 @@ Backup: `_backup/2027-01-02_truoc_ina219_3_dien_tro/`.
 - Con ắc quy và con tải CHƯA so với VOM. Độ lệch 23% của con tấm pin lớn hơn sai số 5% của điện trở, nên 2 con kia cũng cần chỉnh.
 - Yêu cầu thêm cùng ngày: "cho tự dò địa chỉ ina nếu không tìm được". Trước chỉ dò 0x40, 0x41, 0x44, 0x45; giờ dò cả 0x40..0x4F. Dòng nào không thấy con đã gán
   ~6 giây thì tự lấy con INA khác chưa dùng, web báo "Tự dò" và có nút "Giữ cách gán này" (`/inaset?keep=1`). Con cũ có lại thì tự trả về. Chưa bấm giữ thì không ghi flash.
+- Yêu cầu thêm tối 02/01: "tụi anh đổi chân hết rồi nên bây giờ dòng mặc định sẽ là dòng âm - thêm mục tự xét dòng âm dương luôn thì tốt".
+  Backup: `_backup/2027-01-02_truoc_chieu_dong/`. `config.h`: `INA_INV_DEFAULT 1` (mặc định đảo dấu cả 3 con); lựa chọn đảo dấu lưu từ bản cũ bị bỏ vì dây đã đấu lại.
+  Web: cột "Chiều dòng" cho từng con: Tự động / Thuận / Đảo (`/inaset?a=&dir=auto|0|1`, flash `inadir`). Tự động: tấm pin và tải âm quá 0,1 A trong 3 giây thì tự đảo.
+  Ắc quy có 2 chiều thật nên phải so với tấm pin và tải, chỉ tự đảo khi một bên áp đảo (hơn 5 W và hơn 4 lần bên kia) và số khớp nhau trong 10 giây. Mỗi con tự đảo tối đa 3 lần từ lúc bật nguồn.

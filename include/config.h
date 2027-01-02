@@ -72,6 +72,10 @@
 // Các địa chỉ hay dùng: { địa chỉ, điện trở shunt Ω }. Firmware dò cả 0x40..0x4F: địa chỉ không có trong bảng thì lấy INA_SHUNT_DEFAULT.
 // Dòng nào không thấy con INA đã gán sau ~6 giây thì tự lấy con khác đang có mà chưa dùng (web báo "tự dò"); con cũ có lại thì tự trả về.
 #define INA_SHUNT_DEFAULT 0.025f
+// Chiều dòng: từ 02/01/2027 cả 3 con đấu đảo Vin+ / Vin- nên mặc định đảo dấu (1). Đấu lại đúng chiều thì đặt 0.
+// Từng con chọn được trên web: Tự động / Thuận / Đảo (lưu trong ESP32). Tự động: tấm pin, tải âm kéo dài 3 giây thì tự đảo;
+// ắc quy so với tấm pin và tải (chỉ có tải -> phải âm, chỉ có nắng -> phải dương) vì dòng ắc quy có 2 chiều thật.
+#define INA_INV_DEFAULT 1
 // Từ 02/01/2027 cả 3 con là INA219 (R100) hàn song song thêm 3 điện trở sứ 0,1 Ω: 4 con 0,1 Ω song song = 0,025 Ω, đo tới 12,8 A.
 // Module để nguyên thì ghi theo chữ in trên điện trở to: R100 = 0.1 · R050 = 0.05 · R010 = 0.01 · R002 = 0.002
 // Đây là số MẶC ĐỊNH. Chỉnh từng con theo đồng hồ VOM: web, Nâng cao -> "Gán cảm biến INA" (lưu trong ESP32, bản trên web thắng bảng này).
