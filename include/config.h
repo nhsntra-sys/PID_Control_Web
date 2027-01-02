@@ -69,7 +69,9 @@
 #define I2C_HZ 100000         // tốc độ bus I2C. 100 kHz chịu dây dài tốt hơn 400 kHz (đến 01/01/2027 là 400000)
 #define INA_RESCAN_MS 2000    // chu kỳ dò lại con INA bị mất
 
-// Các địa chỉ được dò: { địa chỉ, điện trở shunt Ω }. Để đủ 4 địa chỉ dù chỉ gắn 3 con, con nào có thật thì web hiện ra để chọn.
+// Các địa chỉ hay dùng: { địa chỉ, điện trở shunt Ω }. Firmware dò cả 0x40..0x4F: địa chỉ không có trong bảng thì lấy INA_SHUNT_DEFAULT.
+// Dòng nào không thấy con INA đã gán sau ~6 giây thì tự lấy con khác đang có mà chưa dùng (web báo "tự dò"); con cũ có lại thì tự trả về.
+#define INA_SHUNT_DEFAULT 0.025f
 // Từ 02/01/2027 cả 3 con là INA219 (R100) hàn song song thêm 3 điện trở sứ 0,1 Ω: 4 con 0,1 Ω song song = 0,025 Ω, đo tới 12,8 A.
 // Module để nguyên thì ghi theo chữ in trên điện trở to: R100 = 0.1 · R050 = 0.05 · R010 = 0.01 · R002 = 0.002
 // Đây là số MẶC ĐỊNH. Chỉnh từng con theo đồng hồ VOM: web, Nâng cao -> "Gán cảm biến INA" (lưu trong ESP32, bản trên web thắng bảng này).

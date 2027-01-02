@@ -292,7 +292,19 @@ static void inaTask(void*) {
       for (int d = 0; d < inaDevCount(); d++) any |= inaDevType(d) != 0;
       dead = any ? 0 : dead + 1;
       if (dead >= 5) { dead = 0; i2cScanPins(); }   // ~10 s không thấy cảm biến nào -> dò lại cả chân SDA/SCL
-      if (inaRescan() > 0) { vTaskDelay(pdMS_TO_TICKS(40)); lastSlow = millis() - 200; }   // chờ có số đo đầu tiên
+      const bool found = inaRescan() > 0;
+      if (inaAutoMap()) {                // tự lấy con khác cho dòng đang thiếu, hoặc trả về con đã gán
+        portENTER_CRITICAL(&inaMux);
+        inaPeak = 0;
+        inaVMin = 0;
+        portEXIT_CRITICAL(&inaMux);
+        inaOk = false;
+        inaMA = 0;
+        inaV = 0;
+        for (int c = 0; c < inaCount(); c++)
+          if (inaIsAuto(c)) Serial.printf("INA %s: không thấy con đã gán, tự dùng con 0x%02X\n", inaName(c), inaDevAddr(inaDevOf(c)));
+      }
+      if (found) { vTaskDelay(pdMS_TO_TICKS(40)); lastSlow = millis() - 200; }   // chờ có số đo đầu tiên
     }
     const uint32_t el = millis() - lastLight;
     if (el >= 1000) {
@@ -708,7 +720,7 @@ static void handleEncCap() {
 
 // ------------------------- Bảng đường dẫn (dùng chung WiFi + USB) -------------------------
 static void handleIna() {
-  // {"ok":..,"mA":..,"V":.. (kênh tải), "ch":[{"n":tên,"k":khoá,"a":địa chỉ,"t":219/226/0,"ok":..,"mA":..,"V":..,"inv":đảo dấu,"sh":điện trở đo Ω,"sd":số mặc định},...],
+  // {"ok":..,"mA":..,"V":.. (kênh tải), "ch":[{"n":tên,"k":khoá,"a":địa chỉ,"t":219/226/0,"ok":..,"mA":..,"V":..,"inv":đảo dấu,"sh":điện trở đo Ω,"sd":số mặc định,"au":1 = con tự dò},...],
   //  "bus":{"sda","scl": chân đang dùng, "s0","c0": chân trong config.h, "lo": 1 SDA / 2 SCL mặc định bị kéo xuống 0V},
   //  "sp":[con INA có thật nhưng chưa dùng, cùng dạng, không có n và k]}
   // "lux":{"ok","lx":lux,"g":W/m²,"sat","k":lux trên 1 W/m²,"wp","pr","pra":PR tức thời/tích luỹ (-1 = chưa có),"e":Wh,"h":Wh/m²,"s":giây,"is":INA tấm pin chạm trần}
@@ -718,8 +730,8 @@ static void handleIna() {
   for (int c = 0; c < inaCount() && n < (int)sizeof(b) - 160; c++) {
     const int d = inaDevOf(c);
     used |= 1u << d;
-    n += snprintf(b + n, sizeof(b) - n, "%s{\"n\":\"%s\",\"k\":\"%s\",\"a\":%d,\"t\":%d,\"ok\":%d,\"mA\":%.1f,\"V\":%.2f,\"inv\":%d,\"sh\":%.5f,\"sd\":%.5f}",
-                  c ? "," : "", inaName(c), inaKey(c), inaDevAddr(d), inaDevType(d), inaDOk[d] ? 1 : 0, (float)inaDMA[d], (float)inaDV[d], inaDevInv(d) ? 1 : 0, inaShunt(d), inaDefShunt(d));
+    n += snprintf(b + n, sizeof(b) - n, "%s{\"n\":\"%s\",\"k\":\"%s\",\"a\":%d,\"t\":%d,\"ok\":%d,\"mA\":%.1f,\"V\":%.2f,\"inv\":%d,\"sh\":%.5f,\"sd\":%.5f,\"au\":%d}",
+                  c ? "," : "", inaName(c), inaKey(c), inaDevAddr(d), inaDevType(d), inaDOk[d] ? 1 : 0, (float)inaDMA[d], (float)inaDV[d], inaDevInv(d) ? 1 : 0, inaShunt(d), inaDefShunt(d), inaIsAuto(c) ? 1 : 0);
   }
   n += snprintf(b + n, sizeof(b) - n, "],\"bus\":{\"sda\":%d,\"scl\":%d,\"s0\":%d,\"c0\":%d,\"lo\":%d},\"sp\":[",
                 inaSda(), inaScl(), INA_SDA_PIN, INA_SCL_PIN, inaLowPins());
@@ -758,6 +770,7 @@ static bool inaLoadMap(uint8_t* map) {
 // /inaset?a=<địa chỉ, vd 65>&k=<khoá dòng: tai|pin|acquy>  -> con INA ở địa chỉ a đo dòng k.
 //   Con a đang đo dòng khác thì 2 con đổi chỗ; con a chưa dùng thì con cũ của k thành chưa dùng.
 // /inaset?reset=1 -> về mặc định theo INA_CHANNELS. Lưu flash ngay. Trả {"ok":1,"sv":0|1}
+// /inaset?keep=1 -> lưu luôn cách gán đang chạy (kể cả con tự dò).
 // /inaset?a=<địa chỉ>&inv=0|1 -> đảo dấu dòng của con INA đó (đấu ngược IN+ / IN-).
 // /inaset?a=<địa chỉ>&vom=<A> -> đồng hồ đang chỉ bấy nhiêu ampe: tính lại điện trở đo của con đó từ dòng trung bình 1 s.
 // /inaset?a=<địa chỉ>&sh=<Ω>  -> đặt thẳng điện trở đo; sh=0 về số trong config.h. Trả thêm {"sh":số mới}
@@ -807,7 +820,7 @@ static void handleInaSet() {
   }
   uint8_t map[INA_MAX] = {0};
   for (int c = 0; c < n; c++) map[c] = RQ.hasArg("reset") ? inaDefDev(c) : inaDevOf(c);
-  if (!RQ.hasArg("reset")) {
+  if (!RQ.hasArg("reset") && !RQ.hasArg("keep")) {
     const int d = inaDevByAddr(RQ.arg("a").toInt());
     const String k = RQ.arg("k");
     int to = -1, from = -1;

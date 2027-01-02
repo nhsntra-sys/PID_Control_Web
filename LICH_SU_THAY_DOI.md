@@ -273,3 +273,5 @@ Backup: `_backup/2027-01-02_truoc_ina219_3_dien_tro/`.
 - Web, Nâng cao -> Gán cảm biến INA: thêm cột "Điện trở đo" và ô "Chỉnh theo đồng hồ VOM" cho từng con, lưu flash (`inash<địa chỉ>`). API: `/inaset?a=&vom=<A>`, `/inaset?a=&sh=<Ω>` (0 = về config.h). `/ina` thêm `sh`, `sd`.
 - INA219 của tấm pin và ắc quy lấy trung bình 128 mẫu (68 ms) cho số đỡ nhảy; con tải vẫn đọc nhanh để bắt dòng đỉnh.
 - Con ắc quy và con tải CHƯA so với VOM. Độ lệch 23% của con tấm pin lớn hơn sai số 5% của điện trở, nên 2 con kia cũng cần chỉnh.
+- Yêu cầu thêm cùng ngày: "cho tự dò địa chỉ ina nếu không tìm được". Trước chỉ dò 0x40, 0x41, 0x44, 0x45; giờ dò cả 0x40..0x4F. Dòng nào không thấy con đã gán
+  ~6 giây thì tự lấy con INA khác chưa dùng, web báo "Tự dò" và có nút "Giữ cách gán này" (`/inaset?keep=1`). Con cũ có lại thì tự trả về. Chưa bấm giữ thì không ghi flash.
