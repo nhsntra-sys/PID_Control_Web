@@ -264,3 +264,18 @@ Backup: `_backup/2027-01-01_truoc_giam_sat_tu_xa/`.
 - `main.cpp`: `Req` thêm đường `cloud`; `handleCloudRequest()` kiểm tra quyền, góc, lệnh trễ quá 5 giây; `cloudTick()` dừng động cơ / bơm khi mất liên lạc. `/data` thêm `known` (từ lúc bật nguồn đã biết góc thật chưa).
 - Tài khoản nhập trên web, lưu trong flash, không nằm trong code.
 - Đã biên dịch + link đủ. Đã chạy main.cpp, controller.cpp, tracker.cpp, cloud.cpp thật trên PC với phần cứng giả lập và máy chủ MQTT thử: 33 mục đều đạt. `sim/test_remote_gate.cpp` thử riêng bộ lọc lệnh. CHƯA chạy trên board thật và chưa nối EMQX thật (RAM còn lại khi bật TLS xem ở trang `/cloud`).
+
+## 02/01/2027 — INA219 + 3 điện trở 0,1 Ω (đo tới 12,8 A), chỉnh theo VOM trên web
+Yêu cầu: "anh hiện tại đã đổi hết ina219 sang ina219 + 3 cái điện trở 0.1 ohm … em cập nhật code nhé".
+Backup: `_backup/2027-01-02_truoc_ina219_3_dien_tro/`.
+- `config.h`: điện trở đo 0,1 -> 0,025 Ω (R100 song song 3 con 0,1 Ω). Riêng 0x45 (tấm pin) = 0,0193 Ω vì sáng 02/01 VOM chỉ 0,57 A còn INA báo 0,44 A.
+  Gán mặc định đổi theo sơ đồ đang dùng: tải 0x44, tấm pin 0x45, ắc quy 0x40. Cách gán đã lưu trên web vẫn thắng.
+- Web, Nâng cao -> Gán cảm biến INA: thêm cột "Điện trở đo" và ô "Chỉnh theo đồng hồ VOM" cho từng con, lưu flash (`inash<địa chỉ>`). API: `/inaset?a=&vom=<A>`, `/inaset?a=&sh=<Ω>` (0 = về config.h). `/ina` thêm `sh`, `sd`.
+- INA219 của tấm pin và ắc quy lấy trung bình 128 mẫu (68 ms) cho số đỡ nhảy; con tải vẫn đọc nhanh để bắt dòng đỉnh.
+- Con ắc quy và con tải CHƯA so với VOM. Độ lệch 23% của con tấm pin lớn hơn sai số 5% của điện trở, nên 2 con kia cũng cần chỉnh.
+- Yêu cầu thêm cùng ngày: "cho tự dò địa chỉ ina nếu không tìm được". Trước chỉ dò 0x40, 0x41, 0x44, 0x45; giờ dò cả 0x40..0x4F. Dòng nào không thấy con đã gán
+  ~6 giây thì tự lấy con INA khác chưa dùng, web báo "Tự dò" và có nút "Giữ cách gán này" (`/inaset?keep=1`). Con cũ có lại thì tự trả về. Chưa bấm giữ thì không ghi flash.
+- Yêu cầu thêm tối 02/01: "tụi anh đổi chân hết rồi nên bây giờ dòng mặc định sẽ là dòng âm - thêm mục tự xét dòng âm dương luôn thì tốt".
+  Backup: `_backup/2027-01-02_truoc_chieu_dong/`. `config.h`: `INA_INV_DEFAULT 1` (mặc định đảo dấu cả 3 con); lựa chọn đảo dấu lưu từ bản cũ bị bỏ vì dây đã đấu lại.
+  Web: cột "Chiều dòng" cho từng con: Tự động / Thuận / Đảo (`/inaset?a=&dir=auto|0|1`, flash `inadir`). Tự động: tấm pin và tải âm quá 0,1 A trong 3 giây thì tự đảo.
+  Ắc quy có 2 chiều thật nên phải so với tấm pin và tải, chỉ tự đảo khi một bên áp đảo (hơn 5 W và hơn 4 lần bên kia) và số khớp nhau trong 10 giây. Mỗi con tự đảo tối đa 3 lần từ lúc bật nguồn.

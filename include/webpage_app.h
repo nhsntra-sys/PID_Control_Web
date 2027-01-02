@@ -263,9 +263,13 @@ setInterval(function(){ESrun(0)},400)</script>
      <div class="acts"><span class="sp"></span><button class="btn d" onclick="abortTune()">Huỷ</button><button class="btn p" onclick="tune()"><svg class="i"><use href="#i-wand-sparkles"/></svg>Bắt đầu Auto-tune</button></div></div>
    </div>
    <div class="card" style="margin-top:16px"><h3><svg class="i"><use href="#i-gauge"/></svg>Gán cảm biến INA<span class="r">Con INA nào đo dòng nào</span></h3>
-    <p >Bật bơm hoặc cho động cơ chạy rồi xem con INA nào nhảy số, sau đó chọn đúng dòng cho con đó ở cột "Đang đo dòng". Ví dụ bật bơm mà con 0x41 nhảy thì chọn "Tải" cho 0x41. Chọn trùng dòng thì hai con tự đổi chỗ cho nhau. Dấu của dòng: tấm pin và tải phải dương; ắc quy dương là đang sạc, âm là đang xả. Ngược thì chọn Đảo dấu. Đổi xong là lưu ngay, tắt nguồn không mất.</p>
-    <div style="overflow-x:auto"><table><thead><tr><th>Con INA</th><th>Đang đo dòng</th><th>Dòng (mA)</th><th>Đảo dấu</th><th>Điện áp (V)</th><th>Chip</th></tr></thead><tbody id="mapT"><tr><td colspan="6">Đang đọc…</td></tr></tbody></table></div>
+    <p >Bật bơm hoặc cho động cơ chạy rồi xem con INA nào nhảy số, sau đó chọn đúng dòng cho con đó ở cột "Đang đo dòng". Ví dụ bật bơm mà con 0x41 nhảy thì chọn "Tải" cho 0x41. Chọn trùng dòng thì hai con tự đổi chỗ cho nhau. Dấu của dòng: tấm pin và tải phải dương; ắc quy dương là đang sạc, âm là đang xả. Cột "Chiều dòng" để Tự động thì ESP32 tự sửa khi thấy ngược, hoặc chọn tay Thuận / Đảo. Đổi xong là lưu ngay, tắt nguồn không mất.</p>
+    <div style="overflow-x:auto"><table><thead><tr><th>Con INA</th><th>Đang đo dòng</th><th>Dòng (mA)</th><th>Chiều dòng</th><th>Điện áp (V)</th><th>Điện trở đo (Ω)</th><th>Chip</th></tr></thead><tbody id="mapT"><tr><td colspan="7">Đang đọc…</td></tr></tbody></table></div>
     <div class="msg" id="mapMsg"></div>
+    <div class="acts" id="mapAu" style="display:none;align-items:center;flex-wrap:wrap"><span id="mapAuT"></span><button class="btn p" onclick="mapKeep()">Giữ cách gán này</button></div>
+    <div style="margin-top:12px"><b>Chỉnh theo đồng hồ VOM</b><div class="h">Mắc VOM nối tiếp với con INA cần chỉnh, chờ dòng đứng yên rồi gõ số ampe VOM đang chỉ. Chỉnh ở dòng càng lớn càng đúng.</div></div>
+    <div class="acts" style="align-items:center;flex-wrap:wrap"><select class="f" id="calA" style="width:auto;min-width:150px" aria-label="Con INA cần chỉnh"></select><input class="f" id="calV" style="width:110px" inputmode="decimal" placeholder="vd 2,35" aria-label="Số ampe trên VOM"><span>A</span><button class="btn p" onclick="calVom()">Chỉnh</button><button class="btn" onclick="calDef()">Bỏ chỉnh con này</button></div>
+    <div class="msg" id="calMsg"></div>
     <div class="acts" style="align-items:center;flex-wrap:wrap"><span style="color:var(--mut)">Thử bơm: <b id="mapPump">–</b></span><button class="btn p" onclick="pump(1)"><svg class="i"><use href="#i-power"/></svg>Bật bơm</button><button class="btn" onclick="pump(0)">Tắt bơm</button><span class="sp"></span><button class="btn" onclick="mapDef()">Về mặc định</button></div></div>
    <div class="card" style="margin-top:16px"><h3><svg class="i"><use href="#i-sun"/></svg>Cảm biến bức xạ và PR<span class="r" id="luxNow"></span></h3>
     <p >Cảm biến SEN0540 đo lux, ESP32 chia cho hệ số để ra W/m². Hệ số 120 chỉ gần đúng. Nếu mượn được máy đo bức xạ, đặt máy cạnh cảm biến, cùng hướng với tấm pin, lúc trời nắng ổn định rồi nhập số của máy vào ô hiệu chuẩn.</p>
@@ -448,7 +452,7 @@ let inaSt={};
 function inaWatch(i){i.ch.forEach(c=>{const o=inaSt[c.k],v=c.ok?1:0;if(o&&o.a==c.a&&o.v!=v)log(v?'Thông tin':'Cảnh báo',(v?'Có lại INA ':'Mất tín hiệu INA ')+c.n+' (0x'+c.a.toString(16)+')');inaSt[c.k]={a:c.a,v}});
  const no=i.ch.filter(c=>!c.ok),x=i.lux,b=i.bus,ng=i.ch.find(c=>c.ok&&c.k!='acquy'&&c.mA<-20);
  if(b){const sw=b.sda==b.c0&&b.scl==b.s0;$('inaInfo').textContent='I²C: SDA GPIO'+b.sda+', SCL GPIO'+b.scl+(sw?' (2 dây đang cắm ngược, ESP32 đã tự nhận)':b.sda!=b.s0||b.scl!=b.c0?' (tự dò)':'')}
- msg('inaMsg',!no.length?ng?'Dòng '+ng.n.toLowerCase()+' đang âm: INA đấu ngược IN+ / IN−, hoặc gán nhầm con. Nếu gán đúng rồi thì vào Nâng cao, Gán cảm biến INA, chọn Đảo dấu cho con 0x'+ng.a.toString(16)+'.':'':no.length<i.ch.length?'Không đọc được INA: '+no.map(c=>c.n+' (0x'+c.a.toString(16)+')').join(', ')+'. ESP32 đang tự dò lại, kiểm tra dây và địa chỉ của con này.':
+ msg('inaMsg',!no.length?ng?'Dòng '+ng.n.toLowerCase()+' đang âm: INA đấu ngược IN+ / IN−, hoặc gán nhầm con. Nếu gán đúng rồi thì vào Nâng cao, Gán cảm biến INA, đổi Chiều dòng của con 0x'+ng.a.toString(16)+' (để Tự động thì vài giây nữa ESP32 tự sửa).':'':no.length<i.ch.length?'Không đọc được INA: '+no.map(c=>c.n+' (0x'+c.a.toString(16)+')').join(', ')+'. ESP32 đang tự dò lại, kiểm tra dây và địa chỉ của con này.':
   x&&x.ok?'Mất cả '+no.length+' con INA nhưng SEN0540 vẫn đọc được, nên đường SDA/SCL chưa chết hẳn. Kiểm tra trước dây VCC 3,3V và GND của nhóm INA.':b&&b.lo?'Mất hết cảm biến I²C: '+[b.lo&1?'GPIO'+b.s0+' (SDA)':'',b.lo&2?'GPIO'+b.c0+' (SCL)':''].filter(Boolean).join(' và ')+' đang bị kéo xuống 0V. Có dây chạm GND hoặc một con cảm biến hỏng / mất nguồn đang giữ đường dây, rút từng con để tìm.':'Mất hết cảm biến I²C, ESP32 đang tự dò lại cả chân SDA/SCL. Kiểm tra dây SDA 26, SCL 25, VCC, GND; nếu vẫn mất thì rút từng con để tìm con kéo chết đường dây.','bad')}
 function renderIna(d0){const i=S.i,ac=inaCh('acquy'),pv=inaCh('pin');
  $('kV').textContent=ac?fx(ac.V,2):d0.ina?fx(d0.V,2):'–';$('kPv').textContent=pv?fx(pv.V*pv.mA/1000,2):'–';
@@ -527,17 +531,26 @@ window.tune=async()=>{if(!confirm('Trục '+(AM+1)+' sẽ tự chạy qua lại 
 // Gán INA: mỗi hàng là 1 con INA (theo địa chỉ), S.i.ch xếp theo dòng đo nên phải sắp lại theo địa chỉ
 const JP={64:'không hàn',65:'hàn A0',68:'hàn A1',69:'hàn A0 + A1'},hx=a=>'0x'+a.toString(16).toUpperCase();
 let mapBusy=false,mapSig='';
-function drawMap(){const i=S.i;if(!i||!i.ch||mapBusy)return;const c=i.ch.concat(i.sp||[]).sort((a,b)=>a.a-b.a),sig=c.map(x=>x.a+':'+x.t+(x.k?'':'-')).join();
- if(sig!=mapSig){mapSig=sig;$('mapT').innerHTML=c.map(x=>'<tr><td><b>'+hx(x.a)+'</b> <span style="color:var(--mut)">'+(JP[x.a]||'')+'</span></td><td><select class="f" style="min-width:105px" aria-label="Dòng đo của INA '+hx(x.a)+'" data-a="'+x.a+'">'+(x.k?'':'<option value="">Chưa dùng</option>')+i.ch.map(y=>'<option value="'+y.k+'">'+y.n+'</option>').join('')+'</select></td><td></td><td><input type="checkbox" aria-label="Đảo dấu dòng INA '+hx(x.a)+'" data-i="'+x.a+'"></td><td></td><td>'+(x.t?'INA'+x.t:'<span style="color:var(--mut)">không thấy</span>')+'</td></tr>').join('');
-  $('mapT').querySelectorAll('input').forEach(e=>e.onchange=()=>mapSet('a='+e.dataset.i+'&inv='+(e.checked?1:0)));
-  $('mapT').querySelectorAll('select').forEach(e=>e.onchange=()=>e.value&&mapSet('a='+e.dataset.a+'&k='+e.value))}
- c.forEach((x,n)=>{const w=$('mapT').rows[n].cells,e=w[1].firstChild;w[2].textContent=x.ok?fx(x.mA,0):'–';w[3].firstChild.checked=!!x.inv;w[4].textContent=x.ok?fx(x.V,2):'–';if(document.activeElement!==e)e.value=x.k||''});
+function drawMap(){const i=S.i;if(!i||!i.ch||mapBusy)return;const c=i.ch.concat(i.sp||[]).sort((a,b)=>a.a-b.a),sig=c.map(x=>x.a+':'+x.t+(x.k||'-')).join();
+ if(sig!=mapSig){mapSig=sig;$('mapT').innerHTML=c.map(x=>'<tr><td><b>'+hx(x.a)+'</b> <span style="color:var(--mut)">'+(JP[x.a]||'')+'</span></td><td><select class="f" style="min-width:105px" aria-label="Dòng đo của INA '+hx(x.a)+'" data-a="'+x.a+'">'+(x.k?'':'<option value="">Chưa dùng</option>')+i.ch.map(y=>'<option value="'+y.k+'">'+y.n+'</option>').join('')+'</select></td><td></td><td><select class="f" style="min-width:120px" aria-label="Chiều dòng INA '+hx(x.a)+'" data-i="'+x.a+'"><option value="auto">Tự động</option><option value="0">Thuận</option><option value="1">Đảo</option></select></td><td></td><td></td><td>'+(x.t?'INA'+x.t:'<span style="color:var(--mut)">không thấy</span>')+'</td></tr>').join('');
+  const ca=$('calA'),cv=ca.value;ca.innerHTML=c.filter(x=>x.t).map(x=>'<option value="'+x.a+'">'+hx(x.a)+' '+(x.n||'chưa dùng')+'</option>').join('');if([...ca.options].some(o=>o.value==cv))ca.value=cv;
+  $('mapT').querySelectorAll('select[data-i]').forEach(e=>e.onchange=()=>mapSet('a='+e.dataset.i+'&dir='+e.value));
+  $('mapT').querySelectorAll('select[data-a]').forEach(e=>e.onchange=()=>e.value&&mapSet('a='+e.dataset.a+'&k='+e.value))}
+ c.forEach((x,n)=>{const w=$('mapT').rows[n].cells,e=w[1].firstChild;w[2].textContent=x.ok?fx(x.mA,0):'–';const di=w[3].firstChild;di.options[0].textContent='Tự động ('+(x.inv?'đảo':'thuận')+')';if(document.activeElement!==di)di.value=x.dm?(x.inv?'1':'0'):'auto';w[4].textContent=x.ok?fx(x.V,2):'–';w[5].textContent=x.sh?fx(x.sh,4)+(Math.abs(x.sh-x.sd)>1e-5?' (đã chỉnh)':''):'–';if(document.activeElement!==e)e.value=x.k||''});
+ const au=i.ch.filter(x=>x.au);$('mapAu').style.display=au.length?'':'none';if(au.length)$('mapAuT').textContent='Tự dò: không thấy con INA đã gán nên '+au.map(x=>x.n+' đang lấy con '+hx(x.a)).join(', ')+'. Xem số có đúng không rồi bấm giữ, sai thì chọn lại ở bảng trên.';
  $('mapPump').textContent=S.p?S.p.on?'đang chạy':'đang tắt':'–'}
 async function mapSet(q){mapBusy=true;let t,c='bad';try{const r=await get('/inaset?'+q);
   if(!r.ok)t=r.err||'Không đổi được';else{S.i=await get('/ina');S.it=Date.now();c=r.sv?'ok':'bad';
    t='Hiện tại: '+S.i.ch.map(x=>x.n+' = '+hx(x.a)).join(', ')+(r.sv?'. Đã lưu lúc '+now():'. Lưu vào bộ nhớ lỗi, tắt nguồn sẽ mất');log('Thông tin','Gán lại INA: '+S.i.ch.map(x=>x.n+' = '+hx(x.a)).join(', '))}}
  catch(e){t='Không gửi được. Kiểm tra kết nối, và ESP32 đã nạp bản code mới chưa.'}
  mapBusy=false;if(document.activeElement)document.activeElement.blur();msg('mapMsg',t,c);render()}
+async function calSend(q,t){const a=$('calA').value;if(!a){msg('calMsg','Chưa thấy con INA nào','bad');return}
+ try{const r=await get('/inaset?a='+a+'&'+q);if(!r.ok){msg('calMsg',r.err||'Không chỉnh được','bad');return}if(!r.sh){msg('calMsg','ESP32 chưa nạp bản code mới','bad');return}
+  msg('calMsg',t+' con '+hx(+a)+', điện trở đo '+fx(r.sh,5)+' Ω'+(r.sv?'. Đã lưu lúc '+now():'. Lưu vào bộ nhớ lỗi, tắt nguồn sẽ mất'),r.sv?'ok':'bad');S.it=0;log('Thông tin','Điện trở đo INA '+hx(+a)+' = '+fx(r.sh,5)+' Ω')}
+ catch(e){msg('calMsg','Không gửi được. Kiểm tra kết nối.','bad')}}
+window.calVom=()=>{const v=num('calV');if(!(v>0)){msg('calMsg','Gõ số ampe VOM đang chỉ','bad');return}calSend('vom='+v,'Đã chỉnh')};
+window.calDef=()=>calSend('sh=0','Đã về mặc định');
+window.mapKeep=()=>mapSet('keep=1');
 window.mapDef=()=>{if(confirm('Đưa cách gán 3 con INA về mặc định trong config.h?'))mapSet('reset=1')};
 function showLux(k,wp){$('x_k').value=nf(k,2);$('x_wp').value=nf(wp,1)}
 async function luxSend(q,t){try{const r=await get('/luxset?'+q);if(!r.ok){msg('luxMsg',r.err||'Không đổi được','bad');return}

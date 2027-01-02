@@ -69,21 +69,29 @@
 #define I2C_HZ 100000         // tốc độ bus I2C. 100 kHz chịu dây dài tốt hơn 400 kHz (đến 01/01/2027 là 400000)
 #define INA_RESCAN_MS 2000    // chu kỳ dò lại con INA bị mất
 
-// Các địa chỉ được dò: { địa chỉ, điện trở shunt Ω }. Để đủ 4 địa chỉ dù chỉ gắn 3 con, con nào có thật thì web hiện ra để chọn.
-// Shunt: đọc chữ in trên điện trở to trên module: R100 = 0.1 · R050 = 0.05 · R010 = 0.01 · R002 = 0.002
+// Các địa chỉ hay dùng: { địa chỉ, điện trở shunt Ω }. Firmware dò cả 0x40..0x4F: địa chỉ không có trong bảng thì lấy INA_SHUNT_DEFAULT.
+// Dòng nào không thấy con INA đã gán sau ~6 giây thì tự lấy con khác đang có mà chưa dùng (web báo "tự dò"); con cũ có lại thì tự trả về.
+#define INA_SHUNT_DEFAULT 0.025f
+// Chiều dòng: từ 02/01/2027 cả 3 con đấu đảo Vin+ / Vin- nên mặc định đảo dấu (1). Đấu lại đúng chiều thì đặt 0.
+// Từng con chọn được trên web: Tự động / Thuận / Đảo (lưu trong ESP32). Tự động: tấm pin, tải âm kéo dài 3 giây thì tự đảo;
+// ắc quy so với tấm pin và tải (chỉ có tải -> phải âm, chỉ có nắng -> phải dương) vì dòng ắc quy có 2 chiều thật.
+#define INA_INV_DEFAULT 1
+// Từ 02/01/2027 cả 3 con là INA219 (R100) hàn song song thêm 3 điện trở sứ 0,1 Ω: 4 con 0,1 Ω song song = 0,025 Ω, đo tới 12,8 A.
+// Module để nguyên thì ghi theo chữ in trên điện trở to: R100 = 0.1 · R050 = 0.05 · R010 = 0.01 · R002 = 0.002
+// Đây là số MẶC ĐỊNH. Chỉnh từng con theo đồng hồ VOM: web, Nâng cao -> "Gán cảm biến INA" (lưu trong ESP32, bản trên web thắng bảng này).
 #define INA_DEVICES { \
-  {0x40, 0.1f},   /* không hàn  */ \
-  {0x41, 0.1f},   /* A0 -> VCC  */ \
-  {0x44, 0.1f},   /* A1 -> VCC  */ \
-  {0x45, 0.1f},   /* A0+A1->VCC */ \
+  {0x40, 0.025f},   /* không hàn  */ \
+  {0x41, 0.025f},   /* A0 -> VCC  */ \
+  {0x44, 0.025f},   /* A1 -> VCC  */ \
+  {0x45, 0.0193f},  /* A0+A1->VCC: con tấm pin, sáng 02/01/2027 VOM 0,57 A, INA 0,44 A khi đặt 0,025 -> 0,025 x 0,44 / 0,57 */ \
 }
 // 3 dòng cần đo: { địa chỉ con INA mặc định, tên hiện trên web, khoá ngắn (Serial/Teleplot, web) }
 // Dòng ĐẦU TIÊN (tải) được đọc nhanh cho biểu đồ dòng / chạy tay, các dòng còn lại đọc 5 lần/giây.
 // Đổi con nào đo dòng nào: web, Nâng cao -> "Gán cảm biến INA" (lưu trong ESP32, bản trên web thắng bảng này; "Về mặc định" để quay lại).
 #define INA_CHANNELS { \
-  {0x40, "Tải",     "tai"},    /* ắc quy -> L298N (2 động cơ) + bơm */ \
-  {0x41, "Tấm pin", "pin"},    /* tấm pin -> bộ sạc                 */ \
-  {0x44, "Ắc quy",  "acquy"},  /* dây dương ắc quy                  */ \
+  {0x44, "Tải",     "tai"},    /* ắc quy -> L298N (2 động cơ) + bơm */ \
+  {0x45, "Tấm pin", "pin"},    /* tấm pin -> bộ sạc                 */ \
+  {0x40, "Ắc quy",  "acquy"},  /* dây dương ắc quy                  */ \
 }
 
 // ---------------- CẢM BIẾN ÁNH SÁNG DFRobot SEN0540 (LTR390) -> bức xạ + PR ước tính ----------------

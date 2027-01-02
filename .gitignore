@@ -11,3 +11,5 @@ tools/__pycache__
 _backup/
 fw_profile/
 Claude outputs/
+# code đo dòng riêng cho ESP32 lẻ, có mật khẩu WiFi nhà
+Do_Dong_ESP32/

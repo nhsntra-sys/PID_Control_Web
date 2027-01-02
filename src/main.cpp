@@ -32,6 +32,7 @@ static Preferences prefs;
 static volatile float inaMA = 0, inaV = 0;   // dòng (mA), áp (V) của INA tải (kênh 0)
 static volatile float inaDMA[INA_DEV_MAX] = {0}, inaDV[INA_DEV_MAX] = {0};   // số đo của từng CON INA (xem ina.h)
 static volatile bool inaDOk[INA_DEV_MAX] = {false};
+static volatile float inaAvg[INA_DEV_MAX] = {0};   // dòng trung bình ~1 s (mA), để chỉnh theo VOM
 static volatile float dhtT = 0, dhtH = 0;     // DHT22: °C, %
 static volatile bool dhtOk = false;
 static volatile uint32_t dhtErr = 0;          // số lần đọc lỗi liên tiếp
@@ -49,7 +50,10 @@ static int pvCh = -1;                                    // kênh INA có khoá 
 static uint8_t inaNew[INA_MAX];               // cách gán INA mới do web gửi (inaNew[kênh] = con INA), inaTask nhận khi inaPend = true
 static volatile bool inaPend = false;
 static const char* const INA_KEY = "inamap3"; // flash: địa chỉ I2C của con INA đo từng kênh (tải, pin, ắc quy)
-static const char* const INV_KEY = "inainv";   // flash: các con INA đảo dấu dòng
+static const char* const SH_KEY = "inash";    // flash: điện trở đo của từng con INA (khoá = inash + địa chỉ I2C)
+static const char* const DIR_KEY = "inadir";   // flash: chiều dòng; 16 bit thấp = đảo dấu, 16 bit cao = chọn tay (bit = 4 bit cuối địa chỉ). Bản cũ "inainv" bỏ, vì dây đã đấu lại
+static volatile uint16_t dirMan = 0;           // các con chọn chiều bằng tay, không tự nhận
+static volatile bool dirSave = false;          // inaTask vừa tự đảo -> loop() ghi flash
 static const char* const INA_KEY_OLD = "inamap";  // bản 4 con trước 01/01/2027: động cơ, pin, ắc quy, bơm
 static float inaPeak = 0;                    // dòng lớn nhất trong 1 chu kỳ ghi biểu đồ (10 ms) -> bắt được đỉnh lúc khởi động
 static float inaVMin = 0;                    // áp thấp nhất trong 1 chu kỳ ghi biểu đồ -> thấy được sụt áp lúc khởi động
@@ -218,6 +222,56 @@ static void lightTick(float P, float dt) {
 }
 
 // ------------------------- Đọc INA (core 0): con đo tải đọc liên tục (~500 lần/giây ở I2C 100 kHz), các con khác 5 lần/giây -------------------------
+static void inaAvgAdd(int d, float mA) {
+  static uint32_t last[INA_DEV_MAX] = {0};
+  const uint32_t now = micros();
+  const float k = last[d] ? (now - last[d]) * 1e-6f : 1;   // hằng số thời gian 1 s, lần đầu lấy luôn số đo
+  last[d] = now;
+  inaAvg[d] = k >= 1 ? mA : inaAvg[d] + (mA - inaAvg[d]) * k;
+}
+static inline uint16_t dirBit(int d) { return 1u << (inaDevAddr(d) & 15); }
+static bool dirStore() { return prefs.putUInt(DIR_KEY, (uint32_t)dirMan << 16 | inaInvMask()) == sizeof(uint32_t); }
+// Tự nhận chiều dòng, gọi mỗi giây trong inaTask.
+static void inaDirTick() {
+  static uint8_t cnt[INA_MAX] = {0}, flips[INA_DEV_MAX] = {0};
+  static int8_t lastDev[INA_MAX] = {-1, -1, -1, -1};
+  float w[3] = {0, 0, 0};                     // công suất trung bình (W, có dấu): tải, tấm pin, ắc quy
+  int dv[3] = {-1, -1, -1};
+  int chOf[3] = {-1, -1, -1};
+  for (int c = 0; c < inaCount(); c++) {
+    const int i = !strcmp(inaKey(c), "tai") ? 0 : !strcmp(inaKey(c), "pin") ? 1 : !strcmp(inaKey(c), "acquy") ? 2 : -1;
+    const int d = inaDevOf(c);
+    if (i < 0) continue;
+    chOf[i] = c;
+    if (!inaDOk[d] || inaIsAuto(c)) continue; // con tự dò chưa chắc đúng dây -> không suy chiều từ nó
+    dv[i] = d;
+    w[i] = inaAvg[d] * inaDV[d] / 1000.f;
+  }
+  for (int i = 0; i < 3; i++) {
+    const int c = chOf[i], d = dv[i];
+    if (c < 0) continue;
+    if (d != lastDev[c]) { lastDev[c] = d; cnt[c] = 0; }
+    if (d < 0 || (dirMan & dirBit(d))) { cnt[c] = 0; continue; }
+    bool wrong = false;
+    if (i < 2) wrong = inaAvg[d] < -100.f;    // tấm pin, tải: chỉ có 1 chiều
+    else if (dv[0] >= 0 && dv[1] >= 0) {
+      const float load = fabsf(w[0]), pv = fabsf(w[1]), e = pv - load, b = w[2];
+      // chỉ xét khi một bên áp đảo và công suất ắc quy khớp với phần chênh lệch, không chắc thì để yên
+      const bool sure = max(load, pv) > 5.f && max(load, pv) > 4.f * min(load, pv) && fabsf(b) > 0.4f * fabsf(e) && fabsf(b) < 1.8f * fabsf(e);
+      if (!sure) continue;                    // giữ nguyên số đếm, chờ lúc rõ ràng
+      wrong = (e > 0) != (b > 0);
+    }
+    cnt[c] = wrong ? cnt[c] + 1 : 0;
+    if (cnt[c] < (i < 2 ? 3 : 10)) continue;
+    cnt[c] = 0;
+    if (flips[d] >= 3) continue;              // đảo tới lui nhiều lần là gán nhầm con, không phải sai chiều
+    flips[d]++;
+    inaSetInvMask(inaInvMask() ^ dirBit(d));
+    inaAvg[d] = -inaAvg[d];
+    dirSave = true;
+    Serial.printf("INA %s (0x%02X): dòng ngược chiều, đã tự đảo dấu\n", inaName(c), inaDevAddr(d));
+  }
+}
 static void inaTask(void*) {
   uint32_t lastSlow = 0, lastScan = millis(), lastLight = millis();
   float pvSum = 0;          // cộng công suất tấm pin để lấy trung bình 1 s
@@ -248,6 +302,7 @@ static void inaTask(void*) {
         inaMA = mA;
         inaV = v;
         inaDMA[d0] = mA;
+        inaAvgAdd(d0, mA);
         inaDV[d0] = v;
         inaDOk[d0] = true;
         portENTER_CRITICAL(&inaMux);
@@ -270,6 +325,7 @@ static void inaTask(void*) {
         if (d == d0 || !inaDevType(d)) continue;
         if (inaReadDev(d, mA, v)) {
           inaDMA[d] = mA; inaDV[d] = v; inaDOk[d] = true;
+          inaAvgAdd(d, mA);
           if (d == dPv) { pvSum += max(0.f, mA * v / 1000.f); pvN++; }
         } else inaDOk[d] = false;
       }
@@ -281,11 +337,24 @@ static void inaTask(void*) {
       for (int d = 0; d < inaDevCount(); d++) any |= inaDevType(d) != 0;
       dead = any ? 0 : dead + 1;
       if (dead >= 5) { dead = 0; i2cScanPins(); }   // ~10 s không thấy cảm biến nào -> dò lại cả chân SDA/SCL
-      if (inaRescan() > 0) { vTaskDelay(pdMS_TO_TICKS(40)); lastSlow = millis() - 200; }   // chờ có số đo đầu tiên
+      const bool found = inaRescan() > 0;
+      if (inaAutoMap()) {                // tự lấy con khác cho dòng đang thiếu, hoặc trả về con đã gán
+        portENTER_CRITICAL(&inaMux);
+        inaPeak = 0;
+        inaVMin = 0;
+        portEXIT_CRITICAL(&inaMux);
+        inaOk = false;
+        inaMA = 0;
+        inaV = 0;
+        for (int c = 0; c < inaCount(); c++)
+          if (inaIsAuto(c)) Serial.printf("INA %s: không thấy con đã gán, tự dùng con 0x%02X\n", inaName(c), inaDevAddr(inaDevOf(c)));
+      }
+      if (found) { vTaskDelay(pdMS_TO_TICKS(40)); lastSlow = millis() - 200; }   // chờ có số đo đầu tiên
     }
     const uint32_t el = millis() - lastLight;
     if (el >= 1000) {
       lastLight += el;
+      inaDirTick();
       lightTick(pvN ? pvSum / pvN : -1.f, el * 0.001f);
       pvSum = 0;
       pvN = 0;
@@ -697,26 +766,26 @@ static void handleEncCap() {
 
 // ------------------------- Bảng đường dẫn (dùng chung WiFi + USB) -------------------------
 static void handleIna() {
-  // {"ok":..,"mA":..,"V":.. (kênh tải), "ch":[{"n":tên,"k":khoá,"a":địa chỉ,"t":219/226/0,"ok":..,"mA":..,"V":..,"inv":đảo dấu},...],
+  // {"ok":..,"mA":..,"V":.. (kênh tải), "ch":[{"n":tên,"k":khoá,"a":địa chỉ,"t":219/226/0,"ok":..,"mA":..,"V":..,"inv":đảo dấu,"dm":1 = chiều chọn tay,"sh":điện trở đo Ω,"sd":số mặc định,"au":1 = con tự dò},...],
   //  "bus":{"sda","scl": chân đang dùng, "s0","c0": chân trong config.h, "lo": 1 SDA / 2 SCL mặc định bị kéo xuống 0V},
   //  "sp":[con INA có thật nhưng chưa dùng, cùng dạng, không có n và k]}
   // "lux":{"ok","lx":lux,"g":W/m²,"sat","k":lux trên 1 W/m²,"wp","pr","pra":PR tức thời/tích luỹ (-1 = chưa có),"e":Wh,"h":Wh/m²,"s":giây,"is":INA tấm pin chạm trần}
-  char b[1500];
+  char b[2000];
   int n = snprintf(b, sizeof(b), "{\"ok\":%d,\"mA\":%.1f,\"V\":%.2f,\"ch\":[", inaOk ? 1 : 0, (float)inaMA, (float)inaV);
   uint32_t used = 0;
-  for (int c = 0; c < inaCount() && n < (int)sizeof(b) - 120; c++) {
+  for (int c = 0; c < inaCount() && n < (int)sizeof(b) - 160; c++) {
     const int d = inaDevOf(c);
     used |= 1u << d;
-    n += snprintf(b + n, sizeof(b) - n, "%s{\"n\":\"%s\",\"k\":\"%s\",\"a\":%d,\"t\":%d,\"ok\":%d,\"mA\":%.1f,\"V\":%.2f,\"inv\":%d}",
-                  c ? "," : "", inaName(c), inaKey(c), inaDevAddr(d), inaDevType(d), inaDOk[d] ? 1 : 0, (float)inaDMA[d], (float)inaDV[d], inaDevInv(d) ? 1 : 0);
+    n += snprintf(b + n, sizeof(b) - n, "%s{\"n\":\"%s\",\"k\":\"%s\",\"a\":%d,\"t\":%d,\"ok\":%d,\"mA\":%.1f,\"V\":%.2f,\"inv\":%d,\"dm\":%d,\"sh\":%.5f,\"sd\":%.5f,\"au\":%d}",
+                  c ? "," : "", inaName(c), inaKey(c), inaDevAddr(d), inaDevType(d), inaDOk[d] ? 1 : 0, (float)inaDMA[d], (float)inaDV[d], inaDevInv(d) ? 1 : 0, dirMan & dirBit(d) ? 1 : 0, inaShunt(d), inaDefShunt(d), inaIsAuto(c) ? 1 : 0);
   }
   n += snprintf(b + n, sizeof(b) - n, "],\"bus\":{\"sda\":%d,\"scl\":%d,\"s0\":%d,\"c0\":%d,\"lo\":%d},\"sp\":[",
                 inaSda(), inaScl(), INA_SDA_PIN, INA_SCL_PIN, inaLowPins());
   bool first = true;
-  for (int d = 0; d < inaDevCount() && n < (int)sizeof(b) - 120; d++) {
+  for (int d = 0; d < inaDevCount() && n < (int)sizeof(b) - 500; d++) {
     if ((used & (1u << d)) || !inaDevType(d)) continue;
-    n += snprintf(b + n, sizeof(b) - n, "%s{\"a\":%d,\"t\":%d,\"ok\":%d,\"mA\":%.1f,\"V\":%.2f,\"inv\":%d}", first ? "" : ",",
-                  inaDevAddr(d), inaDevType(d), inaDOk[d] ? 1 : 0, (float)inaDMA[d], (float)inaDV[d], inaDevInv(d) ? 1 : 0);
+    n += snprintf(b + n, sizeof(b) - n, "%s{\"a\":%d,\"t\":%d,\"ok\":%d,\"mA\":%.1f,\"V\":%.2f,\"inv\":%d,\"dm\":%d,\"sh\":%.5f,\"sd\":%.5f}", first ? "" : ",",
+                  inaDevAddr(d), inaDevType(d), inaDOk[d] ? 1 : 0, (float)inaDMA[d], (float)inaDV[d], inaDevInv(d) ? 1 : 0, dirMan & dirBit(d) ? 1 : 0, inaShunt(d), inaDefShunt(d));
     first = false;
   }
   n += snprintf(b + n, sizeof(b) - n, "],\"dht\":{\"pin\":%d,\"ok\":%d,\"t\":%.1f,\"h\":%.1f},",
@@ -747,23 +816,63 @@ static bool inaLoadMap(uint8_t* map) {
 // /inaset?a=<địa chỉ, vd 65>&k=<khoá dòng: tai|pin|acquy>  -> con INA ở địa chỉ a đo dòng k.
 //   Con a đang đo dòng khác thì 2 con đổi chỗ; con a chưa dùng thì con cũ của k thành chưa dùng.
 // /inaset?reset=1 -> về mặc định theo INA_CHANNELS. Lưu flash ngay. Trả {"ok":1,"sv":0|1}
-// /inaset?a=<địa chỉ>&inv=0|1 -> đảo dấu dòng của con INA đó (đấu ngược IN+ / IN-).
+// /inaset?keep=1 -> lưu luôn cách gán đang chạy (kể cả con tự dò).
+// /inaset?a=<địa chỉ>&dir=auto|0|1 -> chiều dòng của con INA đó: tự nhận / thuận / đảo dấu (đấu ngược IN+ / IN-). inv=0|1 như dir=0|1.
+// /inaset?a=<địa chỉ>&vom=<A> -> đồng hồ đang chỉ bấy nhiêu ampe: tính lại điện trở đo của con đó từ dòng trung bình 1 s.
+// /inaset?a=<địa chỉ>&sh=<Ω>  -> đặt thẳng điện trở đo; sh=0 về số trong config.h. Trả thêm {"sh":số mới}
+static void inaCal() {
+  const int a = RQ.arg("a").toInt(), d = inaDevByAddr(a);
+  const char* err = nullptr;
+  float r = 0;
+  if (d < 0) err = "Sai địa chỉ INA";
+  else if (RQ.hasArg("vom")) {
+    const float vom = fabsf(RQ.arg("vom").toFloat()), now = fabsf(inaAvg[d]) / 1000.f;
+    r = vom > 0 ? inaShunt(d) * now / vom : 0;
+    if (!inaDevType(d) || !inaDOk[d]) err = "Không đọc được con INA này";
+    else if (fabsf(inaDMA[d]) >= 0.98f * (inaDevType(d) == 226 ? 81.92f : 320.f) / inaShunt(d)) err = "INA đang chạm trần đo, không chỉnh được";
+    else if (!(vom >= 0.2f) || now * inaShunt(d) < 0.003f) err = "Dòng nhỏ quá, cần từ khoảng 0,2 A trở lên";
+    else if (r < inaDefShunt(d) * 0.5f || r > inaDefShunt(d) * 2.f) err = "Lệch quá 2 lần so với số mặc định: kiểm tra mối hàn, thang đo VOM và địa chỉ con INA";
+  } else {
+    r = RQ.arg("sh").toFloat();
+    if (r == 0) r = inaDefShunt(d);
+    if (!(r >= INA_SHUNT_MIN && r <= INA_SHUNT_MAX)) err = "Điện trở đo phải từ 0,001 đến 0,2 Ω";
+  }
+  char b[200];
+  if (err) snprintf(b, sizeof(b), "{\"ok\":0,\"err\":\"%s\"}", err);
+  else {
+    inaAvg[d] = inaAvg[d] * inaShunt(d) / r;           // số trung bình đang tính theo điện trở cũ -> đổi theo để bấm Chỉnh lần nữa vẫn đúng
+    inaSetShunt(d, r);
+    const String k = String(SH_KEY) + a;
+    const bool def = RQ.hasArg("sh") && RQ.arg("sh").toFloat() == 0;
+    const bool sv = def ? !prefs.isKey(k.c_str()) || prefs.remove(k.c_str()) : prefs.putFloat(k.c_str(), r) == sizeof(float);
+    delay(250);                                        // chờ inaTask đọc lại với số mới
+    snprintf(b, sizeof(b), "{\"ok\":1,\"sv\":%d,\"sh\":%.5f}", sv ? 1 : 0, r);
+  }
+  RQ.send(200, "application/json", b);
+}
 static void handleInaSet() {
   const int n = inaCount();
-  if (RQ.hasArg("inv")) {
+  if (RQ.hasArg("vom") || RQ.hasArg("sh")) { inaCal(); return; }
+  if (RQ.hasArg("inv") || RQ.hasArg("dir")) {
     const int a = RQ.arg("a").toInt();
     if (inaDevByAddr(a) < 0) { RQ.send(200, "application/json", "{\"ok\":0,\"err\":\"Sai địa chỉ INA\"}"); return; }
-    const uint16_t bit = 1u << (a & 15);
-    const uint16_t m = RQ.arg("inv") == "1" ? inaInvMask() | bit : inaInvMask() & ~bit;
-    inaSetInvMask(m);
-    const bool sv = prefs.putUShort(INV_KEY, m) == sizeof(uint16_t);
+    const String v = RQ.hasArg("dir") ? RQ.arg("dir") : RQ.arg("inv");
+    if (v != "auto" && v != "0" && v != "1") { RQ.send(200, "application/json", "{\"ok\":0,\"err\":\"Chiều dòng phải là auto, 0 hoặc 1\"}"); return; }
+    const int d = inaDevByAddr(a);
+    const uint16_t bit = dirBit(d);
+    if (v == "auto") dirMan = dirMan & ~bit;           // giữ dấu hiện tại, sai thì inaDirTick() tự đảo
+    else {
+      dirMan = dirMan | bit;
+      if (inaDevInv(d) != (v == "1")) { inaSetInvMask(inaInvMask() ^ bit); inaAvg[d] = -inaAvg[d]; }
+    }
+    const bool sv = dirStore();
     delay(250);                                        // chờ inaTask đọc lại với dấu mới
     RQ.send(200, "application/json", sv ? "{\"ok\":1,\"sv\":1}" : "{\"ok\":1,\"sv\":0}");
     return;
   }
   uint8_t map[INA_MAX] = {0};
   for (int c = 0; c < n; c++) map[c] = RQ.hasArg("reset") ? inaDefDev(c) : inaDevOf(c);
-  if (!RQ.hasArg("reset")) {
+  if (!RQ.hasArg("reset") && !RQ.hasArg("keep")) {
     const int d = inaDevByAddr(RQ.arg("a").toInt());
     const String k = RQ.arg("k");
     int to = -1, from = -1;
@@ -1215,7 +1324,13 @@ void setup() {
   }
   xTaskCreatePinnedToCore(ldrTask, "ldr", 4096, nullptr, 2, nullptr, 1);
 
-  inaSetInvMask(prefs.getUShort(INV_KEY, 0));
+  const uint32_t dir = prefs.getUInt(DIR_KEY, INA_INV_DEFAULT ? 0xFFFF : 0);
+  inaSetInvMask(dir & 0xFFFF);
+  dirMan = dir >> 16;
+  for (int d = 0; d < inaDevCount(); d++) {            // điện trở đo đã chỉnh theo VOM trên web
+    const String k = String(SH_KEY) + inaDevAddr(d);
+    if (prefs.isKey(k.c_str())) inaSetShunt(d, prefs.getFloat(k.c_str(), 0));
+  }
   int nIna = inaBegin(i2cPinFree);
   for (int m = 0; m < MOTOR_N; m++) limApplyPin(m);
   Serial.printf("I2C: SDA = GPIO%d, SCL = GPIO%d%s\n", inaSda(), inaScl(),
@@ -1257,6 +1372,7 @@ void loop() {
   cloudTick();
   otaLoop();
   handleSerial();
+  if (dirSave) { dirSave = false; dirStore(); }
 
   static uint32_t lastPrint = 0;
   static char rep[320];
