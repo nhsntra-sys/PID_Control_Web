@@ -7,6 +7,8 @@
 // Các hàm có dùng I2C chỉ gọi trong inaTask (hoặc setup, trước khi tạo task) để không tranh bus.
 #define INA_MAX 4       // số kênh tối đa
 #define INA_DEV_MAX 4   // số con tối đa
+#define INA_SHUNT_MIN 0.001f   // Ω, khoảng hợp lệ của điện trở đo
+#define INA_SHUNT_MAX 0.2f
 int  inaBegin(bool (*pinFree)(int));               // tự dò chân + mở bus + dò mọi địa chỉ, trả về số con tìm thấy
 bool inaFindBus(bool (*pinFree)(int));             // tìm cặp chân SDA/SCL có cảm biến trả lời; false = không thấy (giữ chân mặc định)
 int  inaSda();                                     // chân đang dùng
@@ -17,6 +19,9 @@ void inaAssign(const uint8_t* devOfCh);            // đổi con INA cho từng 
 uint16_t inaInvMask();                             // các con đang đảo dấu dòng (bit = 4 bit cuối địa chỉ)
 void inaSetInvMask(uint16_t m);
 bool inaDevInv(int d);
+float inaShunt(int d);                             // điện trở đo đang dùng của con d (Ω)
+float inaDefShunt(int d);                          // điện trở đo mặc định trong config.h
+bool inaSetShunt(int d, float ohm);                // chỉnh điện trở đo (web: chỉnh theo VOM); số vô lý thì từ chối
 bool inaReadDev(int d, float& mA, float& volt);    // dòng (mA, có dấu) + áp bus (V); lỗi nhiều lần liền thì coi như mất con đó
 
 int  inaCount();                                   // số kênh

@@ -16,6 +16,7 @@ static const int ND = sizeof(DEV) / sizeof(DEV[0]);
 static const int NC = sizeof(CH) / sizeof(CH[0]);
 static_assert(ND <= INA_DEV_MAX, "INA_DEVICES nhiều hơn INA_DEV_MAX");
 static_assert(NC <= INA_MAX && NC <= ND, "INA_CHANNELS nhiều hơn INA_MAX hoặc nhiều hơn số con INA");
+static volatile float shuntSet[INA_DEV_MAX] = {0};   // điện trở đo chỉnh trên web, 0 = dùng số trong config.h
 static int type[INA_DEV_MAX] = {0};      // 219, 226, 0 = không thấy
 static uint8_t fail[INA_DEV_MAX] = {0};  // số lần đọc lỗi liên tiếp
 static uint8_t dev[INA_MAX] = {0};       // dev[kênh] = con đang đo kênh đó
@@ -44,9 +45,11 @@ static inline bool chOk(int ch) { return ch >= 0 && ch < NC; }
 static inline bool devOk(int d) { return d >= 0 && d < ND; }
 
 // INA226: đo liên tục shunt + bus, mỗi lần 1,1 ms. Kênh 0 (tải): không lấy trung bình (bắt đỉnh lúc motor khởi động);
-// các con khác: trung bình 16 mẫu cho số đỡ nhảy. INA219: cấu hình mặc định khi bật nguồn (±320 mV, 32 V) dùng được luôn.
+// các con khác: trung bình 16 mẫu cho số đỡ nhảy. INA219 (±320 mV, 32 V): kênh 0 mỗi lần 0,53 ms; các con khác trung bình 128 mẫu (68 ms).
 static void config(int d) {
-  if (type[d] == 226) writeReg(DEV[d].addr, 0x00, d == dev[0] ? 0x4127 : 0x4527);
+  const bool fast = d == dev[0];
+  if (type[d] == 226) writeReg(DEV[d].addr, 0x00, fast ? 0x4127 : 0x4527);
+  else if (type[d] == 219) writeReg(DEV[d].addr, 0x00, fast ? 0x399F : 0x3FFF);
 }
 
 // Nhận chip ở địa chỉ của con d. Đọc dở dang thì coi như chưa thấy (không đoán bừa là 219, vì sai loại là sai số đo).
@@ -126,6 +129,13 @@ int inaScl() { return pScl; }
 int inaLowPins() { return lowPins; }
 uint16_t inaInvMask() { return invMask; }
 void inaSetInvMask(uint16_t m) { invMask = m; }
+float inaDefShunt(int d) { return devOk(d) ? DEV[d].shunt : 0; }
+float inaShunt(int d) { return devOk(d) && shuntSet[d] > 0 ? (float)shuntSet[d] : inaDefShunt(d); }
+bool inaSetShunt(int d, float ohm) {
+  if (!devOk(d) || !(ohm >= INA_SHUNT_MIN && ohm <= INA_SHUNT_MAX)) return false;
+  shuntSet[d] = ohm;
+  return true;
+}
 bool inaDevInv(int d) { return inaDevAddr(d) && (invMask >> (inaDevAddr(d) & 15) & 1); }
 
 int inaBegin(bool (*pinFree)(int)) {
@@ -165,7 +175,7 @@ int inaDevType(int d) { return devOk(d) ? type[d] : 0; }
 // INA226 ±81,92 mV; INA219 mặc định ±320 mV
 float inaFullMA(int ch) {
   const int d = inaDevOf(ch);
-  return inaDevType(d) ? (type[d] == 226 ? 81.92f : 320.f) / DEV[d].shunt : 0;
+  return inaDevType(d) ? (type[d] == 226 ? 81.92f : 320.f) / inaShunt(d) : 0;
 }
 
 bool inaReadDev(int d, float& mA, float& volt) {
@@ -176,7 +186,7 @@ bool inaReadDev(int d, float& mA, float& volt) {
     return false;
   }
   if (fail[d]) { fail[d] = 0; config(d); }   // vừa có lại: chip có thể đã mất nguồn và quên cấu hình
-  mA = (int16_t)sh * (type[d] == 226 ? 0.0025f : 0.01f) / DEV[d].shunt;
+  mA = (int16_t)sh * (type[d] == 226 ? 0.0025f : 0.01f) / inaShunt(d);
   if (inaDevInv(d)) mA = -mA;
   volt = type[d] == 226 ? bus * 0.00125f : (bus >> 3) * 0.004f;
   return true;

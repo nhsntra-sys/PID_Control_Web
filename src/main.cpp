@@ -32,6 +32,7 @@ static Preferences prefs;
 static volatile float inaMA = 0, inaV = 0;   // dòng (mA), áp (V) của INA tải (kênh 0)
 static volatile float inaDMA[INA_DEV_MAX] = {0}, inaDV[INA_DEV_MAX] = {0};   // số đo của từng CON INA (xem ina.h)
 static volatile bool inaDOk[INA_DEV_MAX] = {false};
+static volatile float inaAvg[INA_DEV_MAX] = {0};   // dòng trung bình ~1 s (mA), để chỉnh theo VOM
 static volatile float dhtT = 0, dhtH = 0;     // DHT22: °C, %
 static volatile bool dhtOk = false;
 static volatile uint32_t dhtErr = 0;          // số lần đọc lỗi liên tiếp
@@ -49,6 +50,7 @@ static int pvCh = -1;                                    // kênh INA có khoá 
 static uint8_t inaNew[INA_MAX];               // cách gán INA mới do web gửi (inaNew[kênh] = con INA), inaTask nhận khi inaPend = true
 static volatile bool inaPend = false;
 static const char* const INA_KEY = "inamap3"; // flash: địa chỉ I2C của con INA đo từng kênh (tải, pin, ắc quy)
+static const char* const SH_KEY = "inash";    // flash: điện trở đo của từng con INA (khoá = inash + địa chỉ I2C)
 static const char* const INV_KEY = "inainv";   // flash: các con INA đảo dấu dòng
 static const char* const INA_KEY_OLD = "inamap";  // bản 4 con trước 01/01/2027: động cơ, pin, ắc quy, bơm
 static float inaPeak = 0;                    // dòng lớn nhất trong 1 chu kỳ ghi biểu đồ (10 ms) -> bắt được đỉnh lúc khởi động
@@ -218,6 +220,13 @@ static void lightTick(float P, float dt) {
 }
 
 // ------------------------- Đọc INA (core 0): con đo tải đọc liên tục (~500 lần/giây ở I2C 100 kHz), các con khác 5 lần/giây -------------------------
+static void inaAvgAdd(int d, float mA) {
+  static uint32_t last[INA_DEV_MAX] = {0};
+  const uint32_t now = micros();
+  const float k = last[d] ? (now - last[d]) * 1e-6f : 1;   // hằng số thời gian 1 s, lần đầu lấy luôn số đo
+  last[d] = now;
+  inaAvg[d] = k >= 1 ? mA : inaAvg[d] + (mA - inaAvg[d]) * k;
+}
 static void inaTask(void*) {
   uint32_t lastSlow = 0, lastScan = millis(), lastLight = millis();
   float pvSum = 0;          // cộng công suất tấm pin để lấy trung bình 1 s
@@ -248,6 +257,7 @@ static void inaTask(void*) {
         inaMA = mA;
         inaV = v;
         inaDMA[d0] = mA;
+        inaAvgAdd(d0, mA);
         inaDV[d0] = v;
         inaDOk[d0] = true;
         portENTER_CRITICAL(&inaMux);
@@ -270,6 +280,7 @@ static void inaTask(void*) {
         if (d == d0 || !inaDevType(d)) continue;
         if (inaReadDev(d, mA, v)) {
           inaDMA[d] = mA; inaDV[d] = v; inaDOk[d] = true;
+          inaAvgAdd(d, mA);
           if (d == dPv) { pvSum += max(0.f, mA * v / 1000.f); pvN++; }
         } else inaDOk[d] = false;
       }
@@ -697,26 +708,26 @@ static void handleEncCap() {
 
 // ------------------------- Bảng đường dẫn (dùng chung WiFi + USB) -------------------------
 static void handleIna() {
-  // {"ok":..,"mA":..,"V":.. (kênh tải), "ch":[{"n":tên,"k":khoá,"a":địa chỉ,"t":219/226/0,"ok":..,"mA":..,"V":..,"inv":đảo dấu},...],
+  // {"ok":..,"mA":..,"V":.. (kênh tải), "ch":[{"n":tên,"k":khoá,"a":địa chỉ,"t":219/226/0,"ok":..,"mA":..,"V":..,"inv":đảo dấu,"sh":điện trở đo Ω,"sd":số mặc định},...],
   //  "bus":{"sda","scl": chân đang dùng, "s0","c0": chân trong config.h, "lo": 1 SDA / 2 SCL mặc định bị kéo xuống 0V},
   //  "sp":[con INA có thật nhưng chưa dùng, cùng dạng, không có n và k]}
   // "lux":{"ok","lx":lux,"g":W/m²,"sat","k":lux trên 1 W/m²,"wp","pr","pra":PR tức thời/tích luỹ (-1 = chưa có),"e":Wh,"h":Wh/m²,"s":giây,"is":INA tấm pin chạm trần}
-  char b[1500];
+  char b[1700];
   int n = snprintf(b, sizeof(b), "{\"ok\":%d,\"mA\":%.1f,\"V\":%.2f,\"ch\":[", inaOk ? 1 : 0, (float)inaMA, (float)inaV);
   uint32_t used = 0;
-  for (int c = 0; c < inaCount() && n < (int)sizeof(b) - 120; c++) {
+  for (int c = 0; c < inaCount() && n < (int)sizeof(b) - 160; c++) {
     const int d = inaDevOf(c);
     used |= 1u << d;
-    n += snprintf(b + n, sizeof(b) - n, "%s{\"n\":\"%s\",\"k\":\"%s\",\"a\":%d,\"t\":%d,\"ok\":%d,\"mA\":%.1f,\"V\":%.2f,\"inv\":%d}",
-                  c ? "," : "", inaName(c), inaKey(c), inaDevAddr(d), inaDevType(d), inaDOk[d] ? 1 : 0, (float)inaDMA[d], (float)inaDV[d], inaDevInv(d) ? 1 : 0);
+    n += snprintf(b + n, sizeof(b) - n, "%s{\"n\":\"%s\",\"k\":\"%s\",\"a\":%d,\"t\":%d,\"ok\":%d,\"mA\":%.1f,\"V\":%.2f,\"inv\":%d,\"sh\":%.5f,\"sd\":%.5f}",
+                  c ? "," : "", inaName(c), inaKey(c), inaDevAddr(d), inaDevType(d), inaDOk[d] ? 1 : 0, (float)inaDMA[d], (float)inaDV[d], inaDevInv(d) ? 1 : 0, inaShunt(d), inaDefShunt(d));
   }
   n += snprintf(b + n, sizeof(b) - n, "],\"bus\":{\"sda\":%d,\"scl\":%d,\"s0\":%d,\"c0\":%d,\"lo\":%d},\"sp\":[",
                 inaSda(), inaScl(), INA_SDA_PIN, INA_SCL_PIN, inaLowPins());
   bool first = true;
-  for (int d = 0; d < inaDevCount() && n < (int)sizeof(b) - 120; d++) {
+  for (int d = 0; d < inaDevCount() && n < (int)sizeof(b) - 160; d++) {
     if ((used & (1u << d)) || !inaDevType(d)) continue;
-    n += snprintf(b + n, sizeof(b) - n, "%s{\"a\":%d,\"t\":%d,\"ok\":%d,\"mA\":%.1f,\"V\":%.2f,\"inv\":%d}", first ? "" : ",",
-                  inaDevAddr(d), inaDevType(d), inaDOk[d] ? 1 : 0, (float)inaDMA[d], (float)inaDV[d], inaDevInv(d) ? 1 : 0);
+    n += snprintf(b + n, sizeof(b) - n, "%s{\"a\":%d,\"t\":%d,\"ok\":%d,\"mA\":%.1f,\"V\":%.2f,\"inv\":%d,\"sh\":%.5f,\"sd\":%.5f}", first ? "" : ",",
+                  inaDevAddr(d), inaDevType(d), inaDOk[d] ? 1 : 0, (float)inaDMA[d], (float)inaDV[d], inaDevInv(d) ? 1 : 0, inaShunt(d), inaDefShunt(d));
     first = false;
   }
   n += snprintf(b + n, sizeof(b) - n, "],\"dht\":{\"pin\":%d,\"ok\":%d,\"t\":%.1f,\"h\":%.1f},",
@@ -748,8 +759,41 @@ static bool inaLoadMap(uint8_t* map) {
 //   Con a đang đo dòng khác thì 2 con đổi chỗ; con a chưa dùng thì con cũ của k thành chưa dùng.
 // /inaset?reset=1 -> về mặc định theo INA_CHANNELS. Lưu flash ngay. Trả {"ok":1,"sv":0|1}
 // /inaset?a=<địa chỉ>&inv=0|1 -> đảo dấu dòng của con INA đó (đấu ngược IN+ / IN-).
+// /inaset?a=<địa chỉ>&vom=<A> -> đồng hồ đang chỉ bấy nhiêu ampe: tính lại điện trở đo của con đó từ dòng trung bình 1 s.
+// /inaset?a=<địa chỉ>&sh=<Ω>  -> đặt thẳng điện trở đo; sh=0 về số trong config.h. Trả thêm {"sh":số mới}
+static void inaCal() {
+  const int a = RQ.arg("a").toInt(), d = inaDevByAddr(a);
+  const char* err = nullptr;
+  float r = 0;
+  if (d < 0) err = "Sai địa chỉ INA";
+  else if (RQ.hasArg("vom")) {
+    const float vom = fabsf(RQ.arg("vom").toFloat()), now = fabsf(inaAvg[d]) / 1000.f;
+    r = vom > 0 ? inaShunt(d) * now / vom : 0;
+    if (!inaDevType(d) || !inaDOk[d]) err = "Không đọc được con INA này";
+    else if (fabsf(inaDMA[d]) >= 0.98f * (inaDevType(d) == 226 ? 81.92f : 320.f) / inaShunt(d)) err = "INA đang chạm trần đo, không chỉnh được";
+    else if (!(vom >= 0.2f) || now * inaShunt(d) < 0.003f) err = "Dòng nhỏ quá, cần từ khoảng 0,2 A trở lên";
+    else if (r < inaDefShunt(d) * 0.5f || r > inaDefShunt(d) * 2.f) err = "Lệch quá 2 lần so với số mặc định: kiểm tra mối hàn, thang đo VOM và địa chỉ con INA";
+  } else {
+    r = RQ.arg("sh").toFloat();
+    if (r == 0) r = inaDefShunt(d);
+    if (!(r >= INA_SHUNT_MIN && r <= INA_SHUNT_MAX)) err = "Điện trở đo phải từ 0,001 đến 0,2 Ω";
+  }
+  char b[200];
+  if (err) snprintf(b, sizeof(b), "{\"ok\":0,\"err\":\"%s\"}", err);
+  else {
+    inaAvg[d] = inaAvg[d] * inaShunt(d) / r;           // số trung bình đang tính theo điện trở cũ -> đổi theo để bấm Chỉnh lần nữa vẫn đúng
+    inaSetShunt(d, r);
+    const String k = String(SH_KEY) + a;
+    const bool def = RQ.hasArg("sh") && RQ.arg("sh").toFloat() == 0;
+    const bool sv = def ? !prefs.isKey(k.c_str()) || prefs.remove(k.c_str()) : prefs.putFloat(k.c_str(), r) == sizeof(float);
+    delay(250);                                        // chờ inaTask đọc lại với số mới
+    snprintf(b, sizeof(b), "{\"ok\":1,\"sv\":%d,\"sh\":%.5f}", sv ? 1 : 0, r);
+  }
+  RQ.send(200, "application/json", b);
+}
 static void handleInaSet() {
   const int n = inaCount();
+  if (RQ.hasArg("vom") || RQ.hasArg("sh")) { inaCal(); return; }
   if (RQ.hasArg("inv")) {
     const int a = RQ.arg("a").toInt();
     if (inaDevByAddr(a) < 0) { RQ.send(200, "application/json", "{\"ok\":0,\"err\":\"Sai địa chỉ INA\"}"); return; }
@@ -1216,6 +1260,10 @@ void setup() {
   xTaskCreatePinnedToCore(ldrTask, "ldr", 4096, nullptr, 2, nullptr, 1);
 
   inaSetInvMask(prefs.getUShort(INV_KEY, 0));
+  for (int d = 0; d < inaDevCount(); d++) {            // điện trở đo đã chỉnh theo VOM trên web
+    const String k = String(SH_KEY) + inaDevAddr(d);
+    if (prefs.isKey(k.c_str())) inaSetShunt(d, prefs.getFloat(k.c_str(), 0));
+  }
   int nIna = inaBegin(i2cPinFree);
   for (int m = 0; m < MOTOR_N; m++) limApplyPin(m);
   Serial.printf("I2C: SDA = GPIO%d, SCL = GPIO%d%s\n", inaSda(), inaScl(),
